@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#101923">
-<title>CR‑V OBD Workshop v0.5</title>
+<title>CR‑V OBD Workshop v0.6</title>
 <style>
 :root{color-scheme:dark;--bg:#101923;--panel:#192532;--panel2:#202f3d;--line:#344655;--text:#edf4f7;--muted:#a9bac5;--green:#63d7a4;--amber:#f2bd61;--red:#ff7f79;--blue:#85bdff}
 *{box-sizing:border-box}
@@ -50,7 +50,7 @@ label.small{display:flex;gap:9px;align-items:flex-start;margin:10px 0}
 </style>
 </head>
 <body><main class="wrap">
-<header class="top"><div><div class="eyebrow">Personal diagnostic prototype · v0.5</div><h1 class="title">CR‑V OBD Workshop</h1><div class="subtitle">Standard engine and emissions data from the 2015 CR‑V 1.6 i‑DTEC. Connect the Vgate iCar Pro BLE, then read live values, fault codes, readiness monitors and a full capability survey of the engine and gearbox ECUs.</div></div><div class="badge">Android · Chrome · BLE</div></header>
+<header class="top"><div><div class="eyebrow">Personal diagnostic prototype · v0.6</div><h1 class="title">CR‑V OBD Workshop</h1><div class="subtitle">Standard engine and emissions data from the 2015 CR‑V 1.6 i‑DTEC. Connect the Vgate iCar Pro BLE, then read live values, fault codes, readiness monitors and a full capability survey of the engine and gearbox ECUs.</div></div><div class="badge">Android · Chrome · BLE</div></header>
 
 <div class="notice"><strong>Scope:</strong> Generic OBD-II services only (01, 02, 03, 06, 07, 09, 0A), addressed to the engine ECU (CAN ID 10) and gearbox ECU (CAN ID 1E). Honda-proprietary data (ABS/VSA, SRS, AWD, body, DPF soot via service 22) is not read. Everything is read-only; code clearing is deliberately not included.</div>
 
@@ -63,6 +63,17 @@ label.small{display:flex;gap:9px;align-items:flex-start;margin:10px 0}
 <div class="metric"><div class="label">Battery at port</div><div class="value"><span id="volt">—</span> <span class="unit">V</span></div><div id="voltNote" class="small">Waiting for connection</div></div>
 </div>
 <div class="row" style="margin-top:14px"><button id="live" class="btn" disabled>Start live readings</button><button id="stop" class="btn hidden">Stop readings</button></div></section>
+
+<section class="card"><div class="diagline"><h2 style="margin:0">Gearbox live (Honda data)</h2><div class="row"><button id="gbLive" class="btn" disabled>Start gearbox readings</button><button id="gbStop" class="btn hidden">Stop</button></div></div>
+<p class="small">Decoded from Honda data blocks 22&nbsp;3083 and 22&nbsp;3087 in the gearbox ECU. Gear and shaft speeds are confirmed: turbine÷output matches the ZF 9-speed ratios (4.70, 2.84, 1.91, 1.38, 1.00 …). ATF temperature is a strong candidate (rises slowly behind coolant); confirm it on a longer drive.</p>
+<div class="metrics">
+<div class="metric"><div class="label">Gear</div><div class="value"><span id="gbGear">—</span></div><div id="gbGearNote" class="small">Waiting</div></div>
+<div class="metric"><div class="label">ATF temperature</div><div class="value"><span id="gbAtf">—</span> <span class="unit">°C</span></div><div id="gbAtfNote" class="small">Candidate value</div></div>
+<div class="metric"><div class="label">Ratio</div><div class="value"><span id="gbRatio">—</span></div><div id="gbRatioNote" class="small">Turbine ÷ output</div></div>
+<div class="metric"><div class="label">Turbine (input)</div><div class="value"><span id="gbTurb">—</span> <span class="unit">rpm</span></div><div class="small">After torque converter</div></div>
+<div class="metric"><div class="label">Output shaft</div><div class="value"><span id="gbOut">—</span> <span class="unit">rpm</span></div><div class="small">To the wheels</div></div>
+<div class="metric"><div class="label">Road speed</div><div class="value"><span id="gbSpd">—</span> <span class="unit">km/h</span></div><div id="gbVolt" class="small">—</div></div>
+</div></section>
 
 <section class="card"><div class="diagline"><h2 style="margin:0">Fault codes</h2><button id="scan" class="btn" disabled>Scan engine &amp; gearbox</button></div>
 <p class="small">Reads stored (03), pending (07) and permanent (0A) codes from each ECU. Permanent codes can only be cleared by the ECU itself after the fault's monitor passes, and they matter for the NCT. A code indicates a detected condition, not automatically a failed part.</p>
@@ -120,7 +131,7 @@ label.small{display:flex;gap:9px;align-items:flex-start;margin:10px 0}
 <script>
 (() => {
 'use strict';
-const VERSION = '0.5';
+const VERSION = '0.6';
 const $ = id => document.getElementById(id);
 const logEl = $('log');
 
@@ -152,7 +163,7 @@ function setButtons(){
   $('connectAll').classList.toggle('hidden', on);
   $('connectSerial').classList.toggle('hidden', on);
   $('disconnect').classList.toggle('hidden', !on);
-  for (const id of ['live','scan','ready','survey','probeId','sweep','watch','csend']) $(id).disabled = !on || busy;
+  for (const id of ['live','gbLive','scan','ready','survey','probeId','sweep','watch','csend']) $(id).disabled = !on || busy;
 }
 
 /* PARSERS-START */
@@ -287,6 +298,18 @@ function negatives(raw, svc){
   return out;
 }
 const asciiOf = h => { const b = (h.match(/../g)||[]).map(x=>parseInt(x,16)); return b.length && b.every(c => c===0 || (c>=32 && c<127)) ? b.filter(c=>c).map(c=>String.fromCharCode(c)).join('') : null; };
+// Honda gearbox blocks (found by discovery, CR-V 1.6 i-DTEC 9-speed)
+const ZF9 = [4.70, 2.84, 1.91, 1.38, 1.00, 0.81, 0.70, 0.58, 0.48];
+function parseGb3083(h){
+  const b = (h||'').match(/../g)?.map(x=>parseInt(x,16)) || [];
+  if (b.length < 16) return null;
+  return {speed:b[4]*256+b[5], turbine:b[10]*256+b[11], output:b[12]*256+b[13], atf:b[14]-40, volts:b[15]/10};
+}
+function parseGb3087(h){
+  const b = (h||'').match(/../g)?.map(x=>parseInt(x,16)) || [];
+  if (b.length < 22) return null;
+  return {gear:b[20], target:b[21], serial: b.slice(4,20).every(c=>c>=32&&c<127) ? String.fromCharCode(...b.slice(4,20)) : null};
+}
 /* PARSERS-END */
 
 /* ---------- BLE transport ---------- */
@@ -755,6 +778,42 @@ function downloadDiscovery(){
   setTimeout(() => URL.revokeObjectURL(url), 2000);
 }
 
+/* ---------- Gearbox live ---------- */
+let gbReading=false;
+async function gbStart(){
+  if (busy) return;
+  stopLive(); busy=true; gbReading=true; setButtons();
+  $('gbLive').classList.add('hidden'); $('gbStop').classList.remove('hidden');
+  log('Gearbox readings started');
+  try {
+    while (gbReading && connected()){
+      let a=null, g=null;
+      try { a = parseGb3083(positives(await command('223083', 2500),'22','3083')['1E']); } catch(e){}
+      try { g = parseGb3087(positives(await command('223087', 2500),'22','3087')['1E']); } catch(e){}
+      if (g){
+        $('gbGear').textContent = g.gear === 0 ? 'P/N' : String(g.gear);
+        $('gbGearNote').innerHTML = g.target !== g.gear ? `<span class="warn">Shifting to ${g.target === 0 ? 'P/N' : g.target}</span>` : 'Engaged';
+      }
+      if (a){
+        $('gbAtf').textContent = a.atf;
+        $('gbAtfNote').innerHTML = a.atf < 40 ? 'Cold' : a.atf <= 95 ? '<span class="ok">Normal range</span>' : a.atf <= 110 ? '<span class="warn">Warm — heavy use</span>' : '<span class="bad">Hot</span>';
+        $('gbTurb').textContent = a.turbine; $('gbOut').textContent = a.output; $('gbSpd').textContent = a.speed;
+        $('gbVolt').textContent = `System voltage ${a.volts.toFixed(1)} V`;
+        if (a.output > 100){
+          const r = a.turbine / a.output, near = ZF9.reduce((best,x,i) => Math.abs(x-r) < Math.abs(ZF9[best]-r) ? i : best, 0);
+          $('gbRatio').textContent = r.toFixed(2);
+          $('gbRatioNote').innerHTML = Math.abs(ZF9[near]-r) < 0.05 ? `<span class="ok">Matches ${near+1}${['st','nd','rd'][near]||'th'} (${ZF9[near]})</span>` : '<span class="warn">Between ratios — shifting or converter slip</span>';
+        } else { $('gbRatio').textContent = '—'; $('gbRatioNote').textContent = 'Stationary'; }
+      }
+      await delay(400);
+    }
+  } finally {
+    gbReading=false; busy=false; setButtons();
+    $('gbLive').classList.remove('hidden'); $('gbStop').classList.add('hidden');
+    log('Gearbox readings stopped');
+  }
+}
+
 /* ---------- Wiring ---------- */
 $('connect').addEventListener('click', () => connect(false));
 $('connectAll').addEventListener('click', () => connect(true));
@@ -767,6 +826,8 @@ $('ready').addEventListener('click', readReadiness);
 $('survey').addEventListener('click', runSurvey);
 $('download').addEventListener('click', downloadSurvey);
 $('probeId').addEventListener('click', probeIdentity);
+$('gbLive').addEventListener('click', gbStart);
+$('gbStop').addEventListener('click', () => { gbReading = false; });
 $('sweep').addEventListener('click', runSweep);
 $('sweepStop').addEventListener('click', () => { sweepAbort = true; });
 $('watch').addEventListener('click', runWatch);
