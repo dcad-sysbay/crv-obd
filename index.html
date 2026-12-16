@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#101923">
-<title>CR‑V OBD Workshop v0.2</title>
+<title>CR‑V OBD Workshop v0.3</title>
 <style>
 :root{color-scheme:dark;--bg:#101923;--panel:#192532;--panel2:#202f3d;--line:#344655;--text:#edf4f7;--muted:#a9bac5;--green:#63d7a4;--amber:#f2bd61;--red:#ff7f79;--blue:#85bdff}
 *{box-sizing:border-box}
@@ -50,11 +50,11 @@ label.small{display:flex;gap:9px;align-items:flex-start;margin:10px 0}
 </style>
 </head>
 <body><main class="wrap">
-<header class="top"><div><div class="eyebrow">Personal diagnostic prototype · v0.2.1</div><h1 class="title">CR‑V OBD Workshop</h1><div class="subtitle">Standard engine and emissions data from the 2015 CR‑V 1.6 i‑DTEC. Connect the Vgate iCar Pro BLE, then read live values, fault codes, readiness monitors and a full capability survey of the engine and gearbox ECUs.</div></div><div class="badge">Android · Chrome · BLE</div></header>
+<header class="top"><div><div class="eyebrow">Personal diagnostic prototype · v0.3</div><h1 class="title">CR‑V OBD Workshop</h1><div class="subtitle">Standard engine and emissions data from the 2015 CR‑V 1.6 i‑DTEC. Connect the Vgate iCar Pro BLE, then read live values, fault codes, readiness monitors and a full capability survey of the engine and gearbox ECUs.</div></div><div class="badge">Android · Chrome · BLE</div></header>
 
 <div class="notice"><strong>Scope:</strong> Generic OBD-II services only (01, 02, 03, 06, 07, 09, 0A), addressed to the engine ECU (CAN ID 10) and gearbox ECU (CAN ID 1E). Honda-proprietary data (ABS/VSA, SRS, AWD, body, DPF soot via service 22) is not read. Everything is read-only; code clearing is deliberately not included.</div>
 
-<section class="card"><div class="connect"><div class="state"><span id="dot" class="dot"></span><div><strong id="status">Not connected</strong><div id="deviceName" class="small">Vgate iCar Pro BLE 4.0</div></div></div><div class="row"><button id="connect" class="btn primary">Connect adapter</button><button id="connectAll" class="btn">Show all devices</button><button id="disconnect" class="btn hidden">Disconnect</button></div></div><div id="addrMode" class="small" style="margin-top:10px"></div><div class="small" style="margin-top:6px">Your Vgate appears as <b>CBT.</b> (address 00:0D:18:3A:64:EE). Close Car Scanner first: the adapter is hidden while another app is connected to it.</div></section>
+<section class="card"><div class="connect"><div class="state"><span id="dot" class="dot"></span><div><strong id="status">Not connected</strong><div id="deviceName" class="small">Vgate iCar Pro BLE 4.0</div></div></div><div class="row"><button id="connect" class="btn">Connect via BLE</button><button id="connectSerial" class="btn primary">Connect via paired Bluetooth</button><button id="connectAll" class="btn">BLE: show all devices</button><button id="disconnect" class="btn hidden">Disconnect</button></div></div><div id="addrMode" class="small" style="margin-top:10px"></div><div class="small" style="margin-top:6px"><b>Vgate iCar Pro:</b> pair <b>CBT.</b> in the tablet's Bluetooth settings (PIN 1234 or 0000), close Car Scanner, then tap <b>Connect via paired Bluetooth</b>. The adapter only talks to one app at a time.</div></section>
 
 <section class="card"><h2>Live engine data</h2>
 <div class="metrics">
@@ -86,7 +86,7 @@ label.small{display:flex;gap:9px;align-items:flex-start;margin:10px 0}
 <script>
 (() => {
 'use strict';
-const VERSION = '0.2';
+const VERSION = '0.3';
 const $ = id => document.getElementById(id);
 const logEl = $('log');
 
@@ -101,7 +101,7 @@ const CANDIDATES = [
 ];
 const ECUS = {'10':'Engine ECU (CAN ID 10)','1E':'Gearbox ECU (CAN ID 1E)','broadcast':'All responding ECUs (broadcast)'};
 
-let device=null, server=null, tx=null, rx=null, bleInfo=null;
+let device=null, server=null, tx=null, rx=null, bleInfo=null, transport=null, adapterName='OBD adapter';
 let buffer='', pendingResolve=null, queue=Promise.resolve(), lastTimedOut=false;
 let reading=false, loopTimer=null, busy=false, lastRpm=0;
 let currentEcu=null, canTarget=true, surveyReport=null;
@@ -111,11 +111,12 @@ const log = s => { const t=new Date().toLocaleTimeString(); logEl.textContent +=
 const esc = s => String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
 const delay = ms => new Promise(r => setTimeout(r, ms));
 const setStatus = (s,on=false) => { $('status').textContent=s; $('dot').classList.toggle('live',on); };
-const connected = () => !!(server && server.connected && tx && rx);
+const connected = () => !!(transport && transport.isOpen());
 function setButtons(){
   const on = connected();
   $('connect').classList.toggle('hidden', on);
   $('connectAll').classList.toggle('hidden', on);
+  $('connectSerial').classList.toggle('hidden', on);
   $('disconnect').classList.toggle('hidden', !on);
   for (const id of ['live','scan','ready','survey']) $(id).disabled = !on || busy;
 }
@@ -207,12 +208,13 @@ function decodePid(n, hex){
 /* PARSERS-END */
 
 /* ---------- BLE transport ---------- */
-function onNotify(e){
-  buffer += decoder.decode(e.target.value, {stream:true});
+function onNotify(e){ handleData(e.target.value); }
+function handleData(value){
+  buffer += decoder.decode(value, {stream:true});
   if (buffer.includes('>')){ const r=buffer; buffer=''; if (pendingResolve) pendingResolve(r); }
 }
 function command(cmd, timeout=4500){
-  if (!tx || !rx) return Promise.reject(new Error('Adapter is not connected'));
+  if (!transport) return Promise.reject(new Error('Adapter is not connected'));
   const p = queue.then(async () => {
     if (lastTimedOut){ await delay(400); lastTimedOut=false; }   // let a late reply / STOPPED drain
     return new Promise((resolve,reject) => {
@@ -222,8 +224,7 @@ function command(cmd, timeout=4500){
       buffer='';                                                  // never inherit a previous reply
       pendingResolve = r => finish(resolve, r);
       const bytes = new TextEncoder().encode(cmd + '\r');
-      const w = tx.properties.write ? tx.writeValueWithResponse(bytes) : tx.writeValueWithoutResponse(bytes);
-      w.catch(e => finish(reject, e));
+      Promise.resolve(transport.write(bytes)).catch(e => finish(reject, e));
     });
   });
   queue = p.catch(() => {});
@@ -267,6 +268,11 @@ async function connect(showAll=false){
     log(`Serial service ${found.service.uuid}`);
     await rx.startNotifications();
     rx.addEventListener('characteristicvaluechanged', onNotify);
+    adapterName = device.name || 'BLE OBD adapter';
+    transport = {kind:'ble',
+      write: b => tx.properties.write ? tx.writeValueWithResponse(b) : tx.writeValueWithoutResponse(b),
+      close: () => device?.gatt?.disconnect(),
+      isOpen: () => !!(server && server.connected)};
     setStatus('Connected · initialising', true); setButtons();
     await initElm();
     setStatus('Connected · ready', true);
@@ -277,8 +283,48 @@ async function connect(showAll=false){
     if (device?.gatt?.connected) device.gatt.disconnect();
   } finally { setButtons(); }
 }
+/* Classic Bluetooth (SPP/RFCOMM) via Web Serial: adapter must be paired in Android/Windows Bluetooth settings first */
+async function connectSerial(){
+  if (!('serial' in navigator)){ setStatus('Web Serial unavailable'); log('Web Serial needs Chrome 138+ on Android, or desktop Chrome.'); return; }
+  const SPP = '00001101-0000-1000-8000-00805f9b34fb';
+  try {
+    setStatus('Choose paired adapter…');
+    const port = await navigator.serial.requestPort({allowedBluetoothServiceClassIds:[SPP]});
+    setStatus('Opening serial port…');
+    await port.open({baudRate:38400});
+    const info = port.getInfo ? port.getInfo() : {};
+    const reader = port.readable.getReader();
+    const writer = port.writable.getWriter();
+    let open = true;
+    transport = {kind:'serial',
+      write: b => writer.write(b),
+      isOpen: () => open,
+      close: async () => { if (!open) return; open=false;
+        try { await reader.cancel(); } catch(e){}
+        try { writer.releaseLock(); } catch(e){}
+        try { await port.close(); } catch(e){}
+        disconnected(); }};
+    (async () => {
+      try { while (open){ const {value, done} = await reader.read(); if (done) break; if (value) handleData(value); } }
+      catch(e){ if (open) log(`Serial read ended: ${e.message}`); }
+      finally { try { reader.releaseLock(); } catch(e){} if (open){ open=false; disconnected(); } }
+    })();
+    adapterName = 'Paired Bluetooth serial adapter';
+    bleInfo = {transport:'serial (RFCOMM/SPP)', portInfo:info};
+    $('deviceName').textContent = adapterName;
+    log(`Serial port open ${JSON.stringify(info)}`);
+    setStatus('Connected · initialising', true); setButtons();
+    await initElm();
+    setStatus('Connected · ready', true);
+    $('addrMode').textContent = canTarget ? 'Classic Bluetooth · addressing direct to each ECU (engine 10, gearbox 1E).' : 'Classic Bluetooth · broadcast fallback — replies from several ECUs may be mixed.';
+    log('Adapter initialised; read-only requests ready');
+  } catch(e){
+    log(`Serial connection error: ${e.message||e}`); setStatus('Connection failed');
+    if (transport) await transport.close();
+  } finally { setButtons(); }
+}
 function disconnected(){
-  stopLive(); server=null; tx=null; rx=null; currentEcu=null; busy=false; queue=Promise.resolve(); buffer='';
+  stopLive(); transport=null; server=null; tx=null; rx=null; currentEcu=null; busy=false; queue=Promise.resolve(); buffer='';
   setButtons(); setStatus('Disconnected'); $('addrMode').textContent='';
   for (const id of ['rpm','temp','volt']) $(id).textContent='—';
   for (const id of ['rpmNote','tempNote','voltNote']) $(id).textContent='Not connected';
@@ -419,7 +465,7 @@ async function runSurvey(){
     surveyReport = {
       tool:`CR-V OBD Workshop v${VERSION}`, createdAt:new Date().toISOString(),
       vehicle:'2015 Honda CR-V 1.6 i-DTEC AWD 9-speed automatic (user provided)',
-      adapter:{name:device?.name||'BLE OBD adapter', gatt:bleInfo},
+      adapter:{name:adapterName, link:bleInfo},
       addressing: canTarget ? 'physical (29-bit, per ECU)' : 'functional broadcast fallback',
       identityIncluded: includeId,
       scope:'Read-only generic OBD survey. Does not enumerate Honda proprietary (service 22) data.',
@@ -510,14 +556,15 @@ function downloadSurvey(){
 /* ---------- Wiring ---------- */
 $('connect').addEventListener('click', () => connect(false));
 $('connectAll').addEventListener('click', () => connect(true));
-$('disconnect').addEventListener('click', () => device?.gatt?.disconnect());
+$('disconnect').addEventListener('click', () => transport?.close());
+$('connectSerial').addEventListener('click', connectSerial);
 $('live').addEventListener('click', startLive);
 $('stop').addEventListener('click', stopLive);
 $('scan').addEventListener('click', scanCodes);
 $('ready').addEventListener('click', readReadiness);
 $('survey').addEventListener('click', runSurvey);
 $('download').addEventListener('click', downloadSurvey);
-if (!navigator.bluetooth){ setStatus('Open in Chrome on Android'); $('deviceName').textContent='Web Bluetooth (HTTPS) is required'; }
+if (!navigator.bluetooth && !('serial' in navigator)){ setStatus('Open in Chrome on Android'); $('deviceName').textContent='Chrome with Web Serial or Web Bluetooth (HTTPS) is required'; }
 })();
 </script>
 </body></html>
