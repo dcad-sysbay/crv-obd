@@ -50,11 +50,11 @@ label.small{display:flex;gap:9px;align-items:flex-start;margin:10px 0}
 </style>
 </head>
 <body><main class="wrap">
-<header class="top"><div><div class="eyebrow">Personal diagnostic prototype · v0.2</div><h1 class="title">CR‑V OBD Workshop</h1><div class="subtitle">Standard engine and emissions data from the 2015 CR‑V 1.6 i‑DTEC. Connect the Vgate iCar Pro BLE, then read live values, fault codes, readiness monitors and a full capability survey of the engine and gearbox ECUs.</div></div><div class="badge">Android · Chrome · BLE</div></header>
+<header class="top"><div><div class="eyebrow">Personal diagnostic prototype · v0.2.1</div><h1 class="title">CR‑V OBD Workshop</h1><div class="subtitle">Standard engine and emissions data from the 2015 CR‑V 1.6 i‑DTEC. Connect the Vgate iCar Pro BLE, then read live values, fault codes, readiness monitors and a full capability survey of the engine and gearbox ECUs.</div></div><div class="badge">Android · Chrome · BLE</div></header>
 
 <div class="notice"><strong>Scope:</strong> Generic OBD-II services only (01, 02, 03, 06, 07, 09, 0A), addressed to the engine ECU (CAN ID 10) and gearbox ECU (CAN ID 1E). Honda-proprietary data (ABS/VSA, SRS, AWD, body, DPF soot via service 22) is not read. Everything is read-only; code clearing is deliberately not included.</div>
 
-<section class="card"><div class="connect"><div class="state"><span id="dot" class="dot"></span><div><strong id="status">Not connected</strong><div id="deviceName" class="small">Vgate iCar Pro BLE 4.0</div></div></div><div class="row"><button id="connect" class="btn primary">Connect adapter</button><button id="disconnect" class="btn hidden">Disconnect</button></div></div><div id="addrMode" class="small" style="margin-top:10px"></div></section>
+<section class="card"><div class="connect"><div class="state"><span id="dot" class="dot"></span><div><strong id="status">Not connected</strong><div id="deviceName" class="small">Vgate iCar Pro BLE 4.0</div></div></div><div class="row"><button id="connect" class="btn primary">Connect adapter</button><button id="connectAll" class="btn">Show all devices</button><button id="disconnect" class="btn hidden">Disconnect</button></div></div><div id="addrMode" class="small" style="margin-top:10px"></div><div class="small" style="margin-top:6px">Your Vgate appears as <b>CBT.</b> (address 00:0D:18:3A:64:EE). Close Car Scanner first: the adapter is hidden while another app is connected to it.</div></section>
 
 <section class="card"><h2>Live engine data</h2>
 <div class="metrics">
@@ -115,6 +115,7 @@ const connected = () => !!(server && server.connected && tx && rx);
 function setButtons(){
   const on = connected();
   $('connect').classList.toggle('hidden', on);
+  $('connectAll').classList.toggle('hidden', on);
   $('disconnect').classList.toggle('hidden', !on);
   for (const id of ['live','scan','ready','survey']) $(id).disabled = !on || busy;
 }
@@ -246,11 +247,13 @@ async function findSerial(srv){
   }
   return null;
 }
-async function connect(){
+async function connect(showAll=false){
   if (!navigator.bluetooth){ setStatus('Web Bluetooth unavailable'); log('Use Chrome on Android, served over HTTPS.'); return; }
   try {
     setStatus('Choose adapter…');
-    device = await navigator.bluetooth.requestDevice({acceptAllDevices:true, optionalServices:CANDIDATES.map(x=>x[0])});
+    const optionalServices = CANDIDATES.map(x=>x[0]);
+    const filters = [...optionalServices.map(u => ({services:[u]})), ...['CBT','IOS-Vlink','Android-Vlink','V-LINK','vLinker','Vgate','OBD','ELM'].map(n => ({namePrefix:n}))];
+    device = await navigator.bluetooth.requestDevice(showAll ? {acceptAllDevices:true, optionalServices} : {filters, optionalServices});
     $('deviceName').textContent = device.name || 'BLE OBD adapter';
     device.addEventListener('gattserverdisconnected', disconnected);
     setStatus('Connecting…');
@@ -505,7 +508,8 @@ function downloadSurvey(){
 }
 
 /* ---------- Wiring ---------- */
-$('connect').addEventListener('click', connect);
+$('connect').addEventListener('click', () => connect(false));
+$('connectAll').addEventListener('click', () => connect(true));
 $('disconnect').addEventListener('click', () => device?.gatt?.disconnect());
 $('live').addEventListener('click', startLive);
 $('stop').addEventListener('click', stopLive);
