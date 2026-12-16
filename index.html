@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#101923">
-<title>CR‑V OBD Workshop v0.3</title>
+<title>CR‑V OBD Workshop v0.4</title>
 <style>
 :root{color-scheme:dark;--bg:#101923;--panel:#192532;--panel2:#202f3d;--line:#344655;--text:#edf4f7;--muted:#a9bac5;--green:#63d7a4;--amber:#f2bd61;--red:#ff7f79;--blue:#85bdff}
 *{box-sizing:border-box}
@@ -50,7 +50,7 @@ label.small{display:flex;gap:9px;align-items:flex-start;margin:10px 0}
 </style>
 </head>
 <body><main class="wrap">
-<header class="top"><div><div class="eyebrow">Personal diagnostic prototype · v0.3.1</div><h1 class="title">CR‑V OBD Workshop</h1><div class="subtitle">Standard engine and emissions data from the 2015 CR‑V 1.6 i‑DTEC. Connect the Vgate iCar Pro BLE, then read live values, fault codes, readiness monitors and a full capability survey of the engine and gearbox ECUs.</div></div><div class="badge">Android · Chrome · BLE</div></header>
+<header class="top"><div><div class="eyebrow">Personal diagnostic prototype · v0.4</div><h1 class="title">CR‑V OBD Workshop</h1><div class="subtitle">Standard engine and emissions data from the 2015 CR‑V 1.6 i‑DTEC. Connect the Vgate iCar Pro BLE, then read live values, fault codes, readiness monitors and a full capability survey of the engine and gearbox ECUs.</div></div><div class="badge">Android · Chrome · BLE</div></header>
 
 <div class="notice"><strong>Scope:</strong> Generic OBD-II services only (01, 02, 03, 06, 07, 09, 0A), addressed to the engine ECU (CAN ID 10) and gearbox ECU (CAN ID 1E). Honda-proprietary data (ABS/VSA, SRS, AWD, body, DPF soot via service 22) is not read. Everything is read-only; code clearing is deliberately not included.</div>
 
@@ -86,7 +86,7 @@ label.small{display:flex;gap:9px;align-items:flex-start;margin:10px 0}
 <script>
 (() => {
 'use strict';
-const VERSION = '0.3';
+const VERSION = '0.4';
 const $ = id => document.getElementById(id);
 const logEl = $('log');
 
@@ -104,7 +104,7 @@ const ECUS = {'10':'Engine ECU (CAN ID 10)','1E':'Gearbox ECU (CAN ID 1E)','broa
 let device=null, server=null, tx=null, rx=null, bleInfo=null, transport=null, adapterName='OBD adapter';
 let buffer='', pendingResolve=null, queue=Promise.resolve(), lastTimedOut=false;
 let reading=false, loopTimer=null, busy=false, lastRpm=0;
-let currentEcu=null, canTarget=true, useFilter=true, surveyReport=null, lastCmdAt=0, keepAlive=null;
+let currentEcu=null, respondingEcus=[], headersOn=true, surveyReport=null, lastCmdAt=0, keepAlive=null;
 const decoder = new TextDecoder();
 
 const log = s => { const t=new Date().toLocaleTimeString(); logEl.textContent += `\n[${t}] ${s}`; logEl.scrollTop = logEl.scrollHeight; };
@@ -136,8 +136,31 @@ function frames(raw){
     .filter(l => l && !/^[0-9A-F]{3}$/i.test(l) && !/^(SEARCHING|NO DATA|BUS INIT|STOPPED|OK|\?|CAN ERROR|BUS ERROR|UNABLE)/i.test(l))
     .join('').replace(/\s/g,'').toUpperCase();
 }
+// With ATH1 + ATS0 each line is <29-bit header><ISO-TP frame>. Reassemble per source ECU.
+function demux(raw){
+  const out={}, mf={};
+  for (let line of String(raw||'').replace(/>/g,'').split(/[\r\n]+/)){
+    line = line.replace(/\s/g,'').toUpperCase();
+    let src, data;
+    if (/^18DAF1[0-9A-F]{2}[0-9A-F]{2,}$/.test(line)){ src=line.slice(6,8); data=line.slice(8); }
+    else if (/^7E[89A-F][0-9A-F]{2,}$/.test(line)){ src=line.slice(0,3); data=line.slice(3); }
+    else continue;
+    const pci = parseInt(data[0],16);
+    if (pci===0){ const len=parseInt(data.slice(0,2),16); out[src]=data.slice(2,2+len*2); }
+    else if (pci===1){ mf[src]={len:parseInt(data.slice(1,4),16), buf:data.slice(4)}; }
+    else if (pci===2 && mf[src]){ mf[src].buf += data.slice(2); }
+  }
+  for (const [src,m] of Object.entries(mf)) out[src] = m.buf.slice(0, m.len*2);
+  return out;
+}
+function hexFor(raw){
+  if (!headersOn) return frames(raw);
+  const d = demux(raw);
+  if (currentEcu && d[currentEcu] != null) return d[currentEcu];
+  return currentEcu ? '' : (Object.values(d)[0] || '');
+}
 function payload(raw, marker){
-  const h = frames(raw), i = h.indexOf(marker);
+  const h = hexFor(raw), i = h.indexOf(marker);
   return i < 0 ? null : h.slice(i + marker.length);
 }
 // Parse a 4-byte "supported PIDs" bitmap. Returns {ids, more}.
@@ -149,7 +172,7 @@ function bitmap(hex, base){
 }
 // CAN replies to 03/07/0A: <svc+40> <count> <code hi> <code lo> ...
 function parseDtcs(raw, marker){
-  const h = frames(raw), i = h.indexOf(marker);
+  const h = hexFor(raw), i = h.indexOf(marker);
   if (i < 0) return null;
   const n = parseInt(h.substr(i+2,2),16);
   if (!Number.isFinite(n)) return [];
@@ -276,7 +299,7 @@ async function connect(showAll=false){
     setStatus('Connected · initialising', true); setButtons();
     await initElm();
     setStatus('Connected · ready', true);
-    $('addrMode').textContent = canTarget ? 'Addressing: direct to each ECU (engine 10, gearbox 1E).' : 'Addressing: broadcast fallback — replies from several ECUs may be mixed.';
+    $('addrMode').textContent = `BLE · ECUs answering: ${respondingEcus.map(ecuName).join(', ')}`;
     log('Adapter initialised; read-only requests ready');
   } catch(e){
     log(`Connection error: ${e.message||e}`); setStatus('Connection failed');
@@ -320,7 +343,7 @@ async function connectSerial(){
     // Keep the RFCOMM link from idling out: harmless voltage read after 3 s of silence
     keepAlive = setInterval(() => { if (connected() && !busy && !reading && Date.now()-lastCmdAt > 3000) command('ATRV', 3000).catch(()=>{}); }, 1500);
     setStatus('Connected · ready', true);
-    $('addrMode').textContent = canTarget ? 'Classic Bluetooth · addressing direct to each ECU (engine 10, gearbox 1E).' : 'Classic Bluetooth · broadcast fallback — replies from several ECUs may be mixed.';
+    $('addrMode').textContent = `Classic Bluetooth · ECUs answering: ${respondingEcus.map(ecuName).join(', ')}`;
     log('Adapter initialised; read-only requests ready');
   } catch(e){
     log(`Serial connection error: ${e.message||e}. Unplug/replug the adapter and tap again.`); setStatus('Connection failed');
@@ -336,40 +359,26 @@ function disconnected(){
   log('Adapter disconnected');
 }
 
-/* ---------- ELM327 set-up and ECU addressing ---------- */
+/* ---------- ELM327 set-up: default broadcast, headers on, replies split by CAN source ---------- */
 async function initElm(){
-  const steps = [['ATZ',7000],['ATE0'],['ATL0'],['ATS1'],['ATH0'],['ATAT1'],['ATSP7'],['ATCAF1']];
+  const steps = [['ATZ',7000],['ATE0'],['ATL0'],['ATS0'],['ATH1'],['ATSP0'],['ATCAF1']];
   for (const [c,t] of steps){
     const r = await command(c, t||3000);
     log(`${c} → ${clean(r).slice(0,80)}`);
-    if (/\?/.test(r) && c !== 'ATAT1') throw new Error(`Adapter rejected ${c}`);
+    if (/\?/.test(r)) throw new Error(`Adapter rejected ${c}`);
   }
-  canTarget=true;
-  for (const filt of [true, false]){
-    useFilter=filt; currentEcu=null;
-    try {
-      await targetEcu('10');
-      const r = await command('0100', 8000);
-      if (payload(r,'4100')){ log(`Engine ECU answering on direct address 10 (${filt?'with':'without'} receive filter)`); return; }
-      log(`No reply to 0100 ${filt?'with':'without'} receive filter`);
-    } catch(e){ log(`Direct addressing ${filt?'with':'without'} filter failed: ${e.message}`); }
-  }
-  log('Direct ECU addressing not working; falling back to broadcast');
-  await useBroadcast();
+  respondingEcus=[]; currentEcu=null;
+  const r = await command('0100', 15000);              // first request triggers the protocol search
+  const d = demux(r);
+  respondingEcus = Object.keys(d).filter(k => d[k].startsWith('4100')).sort();
+  if (!respondingEcus.length) throw new Error(`No ECU answered 0100 (${clean(r).slice(0,60)||'empty'}) — is the ignition on?`);
+  currentEcu = respondingEcus.includes('10') ? '10' : respondingEcus[0];
+  log(`ECUs answering: ${respondingEcus.map(ecuName).join(', ')}`);
+  try { log(`Protocol: ${clean(await command('ATDP'))}`); } catch(e){}
 }
-async function targetEcu(id){
-  if (!canTarget || currentEcu === id) return;
-  for (const c of ['ATCP18', `ATSH DA${id}F1`, useFilter ? `ATCRA 18DAF1${id}` : 'ATCRA']){
-    const r = await command(c);
-    if (/\?/.test(r)) throw new Error(`adapter rejected ${c}`);
-  }
-  currentEcu = id; log(`Addressing ${ECUS[id]}`);
-}
-async function useBroadcast(){
-  canTarget=false; currentEcu='broadcast';
-  for (const c of ['ATCRA','ATCP18','ATSH DB33F1']){ try { await command(c); } catch(e){} }
-}
-const ecuList = (withGearbox=true) => canTarget ? (withGearbox ? ['10','1E'] : ['10']) : ['broadcast'];
+async function targetEcu(id){ currentEcu = id; }       // requests are broadcast; this selects whose reply to read
+const ecuName = id => ECUS[id] || `ECU ${id}`;
+const ecuList = (withGearbox=true) => withGearbox ? respondingEcus.slice() : respondingEcus.filter(e => e===(respondingEcus.includes('10')?'10':respondingEcus[0]));
 
 /* ---------- Live data ---------- */
 async function poll(){
@@ -421,13 +430,13 @@ async function withBusy(fn){
 }
 function renderDtcBlock(ecu, res){
   const answered = Object.values(res).some(r => r.codes !== null);
-  if (!answered) return `<div class="code"><b>${esc(ECUS[ecu])}</b> <span class="na">No reply to generic code requests (this module may not support them).</span></div>`;
+  if (!answered) return `<div class="code"><b>${esc(ecuName(ecu))}</b> <span class="na">No reply to generic code requests (this module may not support them).</span></div>`;
   const items = [];
   for (const [label, r] of Object.entries(res)){
     if (r.codes === null) { items.push(`<span class="na">${label}: no reply</span>`); continue; }
     items.push(r.codes.length ? `<span class="warn">${label}: ${r.codes.map(esc).join(', ')}</span>` : `<span class="ok">${label}: none</span>`);
   }
-  return `<div class="code"><b>${esc(ECUS[ecu])}</b><br>${items.join(' · ')}</div>`;
+  return `<div class="code"><b>${esc(ecuName(ecu))}</b><br>${items.join(' · ')}</div>`;
 }
 async function scanCodes(){
   await withBusy(async () => {
@@ -436,7 +445,7 @@ async function scanCodes(){
     for (const ecu of ecuList(true)){
       try { const res = await readDtcs(ecu); blocks.push(renderDtcBlock(ecu,res));
         log(`Codes ${ecu}: ` + Object.entries(res).map(([k,v]) => `${k}=${v.codes===null?'n/a':(v.codes.join(',')||'none')}`).join(' '));
-      } catch(e){ blocks.push(`<div class="code"><b>${esc(ECUS[ecu])}</b> <span class="bad">Scan failed: ${esc(e.message)}</span></div>`); }
+      } catch(e){ blocks.push(`<div class="code"><b>${esc(ecuName(ecu))}</b> <span class="bad">Scan failed: ${esc(e.message)}</span></div>`); }
     }
     box.className='code-list'; box.innerHTML=blocks.join('');
   });
@@ -456,7 +465,7 @@ async function readReadiness(){
   await withBusy(async () => {
     const box=$('readiness'); box.className='empty'; box.textContent='Reading…';
     try {
-      await targetEcu(canTarget ? '10' : 'broadcast');
+      await targetEcu(respondingEcus.includes('10') ? '10' : respondingEcus[0]);
       const p = payload(await command('0101', 6000), '4101');
       const r = decodeReadiness(p && p.slice(0,8));
       box.className=''; box.innerHTML = renderReadiness(r);
@@ -473,7 +482,7 @@ async function runSurvey(){
       tool:`CR-V OBD Workshop v${VERSION}`, createdAt:new Date().toISOString(),
       vehicle:'2015 Honda CR-V 1.6 i-DTEC AWD 9-speed automatic (user provided)',
       adapter:{name:adapterName, link:bleInfo},
-      addressing: canTarget ? 'physical (29-bit, per ECU)' : 'functional broadcast fallback',
+      addressing: 'functional broadcast, headers on, replies split by CAN source', respondingEcus: respondingEcus.slice(),
       identityIncluded: includeId,
       scope:'Read-only generic OBD survey. Does not enumerate Honda proprietary (service 22) data.',
       ecus:{}, results:[]
@@ -506,9 +515,9 @@ async function runSurvey(){
       status('Surveying adapter…');
       for (const c of ['ATI','AT@1','ATDP','ATDPN','ATRV']) await record('adapter','adapter',c);
       for (const ecu of ecuList($('surveyGearbox').checked)){
-        status(`Surveying ${ECUS[ecu]}…`);
+        status(`Surveying ${ecuName(ecu)}…`);
         try { await targetEcu(ecu); } catch(e){ log(`Could not address ${ecu}: ${e.message}`); continue; }
-        const e = {name:ECUS[ecu]};
+        const e = {name:ecuName(ecu)};
         e.service01 = (await chainSupport(ecu,'01')).map(n => '01'+hex2(n));
         e.values = {};
         for (const pid of e.service01){
