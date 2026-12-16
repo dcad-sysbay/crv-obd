@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#101923">
-<title>CR‑V OBD Workshop v0.4</title>
+<title>CR‑V OBD Workshop v0.5</title>
 <style>
 :root{color-scheme:dark;--bg:#101923;--panel:#192532;--panel2:#202f3d;--line:#344655;--text:#edf4f7;--muted:#a9bac5;--green:#63d7a4;--amber:#f2bd61;--red:#ff7f79;--blue:#85bdff}
 *{box-sizing:border-box}
@@ -50,7 +50,7 @@ label.small{display:flex;gap:9px;align-items:flex-start;margin:10px 0}
 </style>
 </head>
 <body><main class="wrap">
-<header class="top"><div><div class="eyebrow">Personal diagnostic prototype · v0.4</div><h1 class="title">CR‑V OBD Workshop</h1><div class="subtitle">Standard engine and emissions data from the 2015 CR‑V 1.6 i‑DTEC. Connect the Vgate iCar Pro BLE, then read live values, fault codes, readiness monitors and a full capability survey of the engine and gearbox ECUs.</div></div><div class="badge">Android · Chrome · BLE</div></header>
+<header class="top"><div><div class="eyebrow">Personal diagnostic prototype · v0.5</div><h1 class="title">CR‑V OBD Workshop</h1><div class="subtitle">Standard engine and emissions data from the 2015 CR‑V 1.6 i‑DTEC. Connect the Vgate iCar Pro BLE, then read live values, fault codes, readiness monitors and a full capability survey of the engine and gearbox ECUs.</div></div><div class="badge">Android · Chrome · BLE</div></header>
 
 <div class="notice"><strong>Scope:</strong> Generic OBD-II services only (01, 02, 03, 06, 07, 09, 0A), addressed to the engine ECU (CAN ID 10) and gearbox ECU (CAN ID 1E). Honda-proprietary data (ABS/VSA, SRS, AWD, body, DPF soot via service 22) is not read. Everything is read-only; code clearing is deliberately not included.</div>
 
@@ -80,13 +80,47 @@ label.small{display:flex;gap:9px;align-items:flex-start;margin:10px 0}
 <div id="surveyStatus" class="small" style="margin-top:10px">Connect first. With the gearbox included the survey takes one to three minutes.</div>
 <div id="surveySummary" class="code-list" style="margin-top:10px"></div></section>
 
+<section class="card"><h2>Honda data discovery</h2>
+<p class="small">Looks for Honda-specific data using <b>read requests only</b>: service 22 (read data by identifier) and service 21 (read data by local identifier). Nothing is written, no diagnostic sessions are opened and no tests are run. Requests are broadcast; every module that answers is recorded separately.</p>
+<h3>1 · Identification probe</h3>
+<p class="small">Asks each module for its standard UDS identity records (part number, software version, serial, VIN). If the gearbox answers, Honda-specific data can be reached with this adapter.</p>
+<div class="row"><button id="probeId" class="btn" disabled>Run identification probe</button></div>
+<div id="probeOut" class="code-list" style="margin-top:10px"></div>
+<h3>2 · Sweep</h3>
+<p class="small">Tries every ID in a range and keeps those that return data. About 5–10 IDs per second, so a 256-ID block takes 30–60 seconds. Ignition on; engine running is better for live values.</p>
+<div class="row">
+<select id="swRange" class="btn">
+<option value="22:F180:F19F">22 · F180–F19F (identification)</option>
+<option value="22:0100:01FF">22 · 0100–01FF</option>
+<option value="22:1000:10FF">22 · 1000–10FF</option>
+<option value="22:2000:20FF">22 · 2000–20FF</option>
+<option value="22:3000:30FF">22 · 3000–30FF</option>
+<option value="22:4000:40FF">22 · 4000–40FF</option>
+<option value="22:F400:F4FF">22 · F400–F4FF (OBD mirror)</option>
+<option value="21:00:FF">21 · 00–FF (local IDs)</option>
+<option value="custom">Custom range…</option>
+</select>
+<input id="swCustom" class="btn" placeholder="22:2200:22FF" style="width:160px">
+<button id="sweep" class="btn" disabled>Run sweep</button><button id="sweepStop" class="btn hidden">Stop sweep</button>
+</div>
+<div id="sweepStatus" class="small" style="margin-top:8px"></div>
+<h3>3 · Watch</h3>
+<p class="small">Tick IDs found above, then watch them during a drive. ATF temperature climbs slowly, behind the coolant; gear position steps as the car shifts; DPF soot load drops after a regeneration.</p>
+<div id="found" class="code-list"><div class="empty">Nothing found yet.</div></div>
+<div class="row" style="margin-top:10px"><button id="watch" class="btn" disabled>Watch ticked IDs</button><button id="watchStop" class="btn hidden">Stop watching</button><button id="dlDisc" class="btn hidden">Download discovery log</button></div>
+<h3>Console</h3>
+<p class="small">Send a single request. Only read-only commands are accepted: 01/02/06/09 with a PID, 03, 07, 0A, 21xx, 22xxxx, and ATI, ATRV, ATDP, ATDPN, AT@1.</p>
+<div class="row"><input id="cin" class="btn" placeholder="e.g. 22F190" style="flex:1;min-width:160px;text-align:left" autocapitalize="characters"><button id="csend" class="btn" disabled>Send</button></div>
+<div id="cout" class="log" style="height:110px;margin-top:10px"></div>
+</section>
+
 <section class="card"><h2>Connection log</h2><div id="log" class="log">Ready. Open this page over HTTPS in Chrome on Android and connect to the Vgate.</div></section>
 <div class="foot">Runs entirely in the browser. Web Bluetooth needs Chrome on Android (or desktop Chrome) and a secure (HTTPS) page.</div>
 </main>
 <script>
 (() => {
 'use strict';
-const VERSION = '0.4';
+const VERSION = '0.5';
 const $ = id => document.getElementById(id);
 const logEl = $('log');
 
@@ -118,7 +152,7 @@ function setButtons(){
   $('connectAll').classList.toggle('hidden', on);
   $('connectSerial').classList.toggle('hidden', on);
   $('disconnect').classList.toggle('hidden', !on);
-  for (const id of ['live','scan','ready','survey']) $(id).disabled = !on || busy;
+  for (const id of ['live','scan','ready','survey','probeId','sweep','watch','csend']) $(id).disabled = !on || busy;
 }
 
 /* PARSERS-START */
@@ -228,6 +262,31 @@ function decodePid(n, hex){
   if (!def) return {raw:hex};
   try { return {name:def[0], value:def[1](hex), unit:def[2], raw:hex}; } catch(e){ return {name:def[0], raw:hex}; }
 }
+const MID_NAMES = {'01':'Exhaust gas sensor B1S1','02':'Exhaust gas sensor B1S2','31':'EGR B1','41':'Sensor heater B1S1','42':'Sensor heater B1S2','85':'Boost pressure B1','90':'NOx adsorber B1','B2':'PM filter (DPF) B1'};
+// Service 06 on CAN: records of MID, TID, UASID, value(2), min(2), max(2). UASID >= 0x80 means signed.
+function parseMode06(hex){
+  if (!hex || !hex.startsWith('46')) return null;
+  const p = hex.slice(2), out=[];
+  for (let i=0;i+18<=p.length;i+=18){
+    const r = p.slice(i,i+18), uas = parseInt(r.slice(4,6),16), signed = uas >= 0x80;
+    const n = x => { let v=parseInt(x,16); if (signed && v>=0x8000) v-=0x10000; return v; };
+    const v=n(r.slice(6,10)), mn=n(r.slice(10,14)), mx=n(r.slice(14,18));
+    out.push({mid:r.slice(0,2), tid:r.slice(2,4), uas:r.slice(4,6), value:v, min:mn, max:mx, pass: v>=mn && v<=mx});
+  }
+  return out;
+}
+const NRC = {'10':'general reject','11':'service not supported','12':'sub-function not supported','13':'wrong length','14':'response too long','22':'conditions not correct','31':'ID not supported','33':'security access denied','78':'response pending','7E':'not supported in session','7F':'service not supported in session'};
+function positives(raw, svc, id){
+  const d = demux(raw), pos = respOf(svc)+id, out={};
+  for (const [ecu,h] of Object.entries(d)) if (h.startsWith(pos)) out[ecu] = h.slice(pos.length);
+  return out;
+}
+function negatives(raw, svc){
+  const d = demux(raw), out={};
+  for (const [ecu,h] of Object.entries(d)) if (h.startsWith('7F'+svc)) out[ecu] = h.slice(4,6);
+  return out;
+}
+const asciiOf = h => { const b = (h.match(/../g)||[]).map(x=>parseInt(x,16)); return b.length && b.every(c => c===0 || (c>=32 && c<127)) ? b.filter(c=>c).map(c=>String.fromCharCode(c)).join('') : null; };
 /* PARSERS-END */
 
 /* ---------- BLE transport ---------- */
@@ -526,10 +585,12 @@ async function runSurvey(){
           e.values[pid] = decodePid(n, payload(raw,'41'+hex2(n)));
         }
         e.readiness = e.values['0101']?.value || null;
+        if (e.readiness && ecu !== '10') e.readiness.ignition = 'not reported (non-engine module)';
         await record(ecu,'freeze-frame-supported-pids','020000');
         await record(ecu,'freeze-frame-dtc','020200');
         e.service06 = (await chainSupport(ecu,'06')).map(n => hex2(n));
-        for (const mid of e.service06) await record(ecu,'monitor-test-result','06'+mid);
+        e.monitorTests = [];
+        for (const mid of e.service06){ const raw = await record(ecu,'monitor-test-result','06'+mid); const t = parseMode06(hexFor(raw)); if (t) e.monitorTests.push(...t.map(x => ({...x, name:MID_NAMES[x.mid]||('MID '+x.mid)}))); }
         e.service09 = (await chainSupport(ecu,'09')).map(n => hex2(n));
         const info = [[0x02,'vin',true],[0x04,'calibration-id',true],[0x06,'cvn',true],[0x08,'iupr-spark',false],[0x0A,'ecu-name',false],[0x0B,'iupr-compression-ignition',false]];
         for (const [id,label,idf] of info) if (e.service09.includes(hex2(id))) await record(ecu,`vehicle-information-${label}`,'09'+hex2(id),idf);
@@ -557,7 +618,9 @@ function renderSurvey(){
     const facts = [['Warm-ups since codes cleared','0130'],['Distance since codes cleared','0131'],['Time since codes cleared','014E'],['Distance with MIL on','0121']]
       .map(([n,p]) => pick(p) ? `${n}: ${pick(p)}` : null).filter(Boolean).join(' · ');
     const rd = e.readiness ? `Readiness: MIL ${e.readiness.mil?'ON':'off'}; not complete: ${e.readiness.monitors.filter(m=>m.supported&&!m.complete).map(m=>m.name).join(', ')||'none'}` : 'Readiness: not reported';
-    lines.push(`<b>${esc(e.name)}</b><br>Service 01 PIDs: ${e.service01.length} · Service 06 monitor IDs: ${e.service06.length} · Service 09 types: ${esc(e.service09.join(', ')||'none')}<br>${esc(rd)}<br>${esc(dt)}${facts?'<br>'+esc(facts):''}`);
+    const mt = e.monitorTests||[], fails = mt.filter(t=>!t.pass);
+    const mts = mt.length ? `Monitor tests: ${mt.length-fails.length}/${mt.length} pass${fails.length?' · FAIL: '+fails.map(t=>t.name+' TID '+t.tid).join(', '):''}` : '';
+    lines.push(`<b>${esc(e.name)}</b><br>${mts?esc(mts)+'<br>':''}Service 01 PIDs: ${e.service01.length} · Service 06 monitor IDs: ${e.service06.length} · Service 09 types: ${esc(e.service09.join(', ')||'none')}<br>${esc(rd)}<br>${esc(dt)}${facts?'<br>'+esc(facts):''}`);
   }
   $('surveySummary').innerHTML = lines.map(x => `<div class="code">${x.startsWith('<b>')?x:esc(x)}</div>`).join('');
 }
@@ -566,6 +629,129 @@ function downloadSurvey(){
   const blob = new Blob([JSON.stringify(surveyReport,null,2)], {type:'application/json'});
   const url = URL.createObjectURL(blob), a = document.createElement('a');
   a.href=url; a.download=`crv-obd-survey-${new Date().toISOString().replace(/:/g,'-').slice(0,19)}.json`; a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 2000);
+}
+
+/* ---------- Honda data discovery (read-only) ---------- */
+const disc = {found:{}, samples:[], probes:[]};   // found key: ecu|svc|id
+let sweepAbort=false, watching=false;
+const SAFE = /^(ATI|ATRV|ATDP|ATDPN|AT@1)$|^(01|02|06|09)[0-9A-F]{2,4}$|^(03|07|0A)$|^21[0-9A-F]{2}$|^22[0-9A-F]{4}$/;
+function addFound(ecu, svc, id, hex){
+  const k = `${ecu}|${svc}|${id}`;
+  if (!disc.found[k]) disc.found[k] = {ecu, svc, id, hex, firstSeen:new Date().toISOString()};
+  else disc.found[k].hex = hex;
+}
+function renderFound(){
+  const keys = Object.keys(disc.found).sort();
+  $('found').innerHTML = keys.length ? keys.map(k => {
+    const f = disc.found[k], a = asciiOf(f.hex);
+    return `<label class="code" style="display:flex;gap:10px;align-items:flex-start"><input type="checkbox" data-key="${esc(k)}" style="margin-top:4px"><span><b>${esc(ecuName(f.ecu))}</b> ${esc(f.svc)} ${esc(f.id)} · ${esc(f.hex.slice(0,40))}${f.hex.length>40?'…':''}${a?` · “${esc(a)}”`:''} <span class="na" id="w-${esc(k.replace(/\|/g,'-'))}"></span></span></label>`;
+  }).join('') : '<div class="empty">Nothing found yet.</div>';
+  $('dlDisc').classList.toggle('hidden', !keys.length);
+}
+async function probeIdentity(){
+  await withBusy(async () => {
+    const out = $('probeOut'); out.innerHTML = '<div class="empty">Probing…</div>';
+    const ids = [['F187','Part number'],['F188','ECU software number'],['F189','Software version'],['F18A','Supplier'],['F18C','Serial number'],['F190','VIN'],['F191','Hardware number'],['F197','System name'],['F19E','ODX file']];
+    const byEcu = {};
+    for (const [id,label] of ids){
+      let raw=''; try { raw = await command('22'+id, 4000); } catch(e){ log(`22${id} → ${e.message}`); continue; }
+      log(`22${id} → ${clean(raw).slice(0,90)||'(no data)'}`);
+      const pos = positives(raw,'22',id), neg = negatives(raw,'22');
+      disc.probes.push({id, raw:clean(raw)});
+      for (const [ecu,h] of Object.entries(pos)){ (byEcu[ecu] ||= []).push(`<span class="ok">${label}: ${esc(asciiOf(h)||h)}</span>`); addFound(ecu,'22',id,h); }
+      for (const [ecu,c] of Object.entries(neg)) (byEcu[ecu] ||= []).push(`<span class="na">${label}: ${esc(NRC[c]||('NRC '+c))}</span>`);
+    }
+    const keys = Object.keys(byEcu).sort();
+    out.innerHTML = keys.length ? keys.map(e => `<div class="code"><b>${esc(ecuName(e))}</b><br>${byEcu[e].join('<br>')}</div>`).join('')
+      : '<div class="empty">No module answered any service 22 request. Broadcast service 22 is not accepted on this car or adapter.</div>';
+    renderFound();
+  });
+}
+function parseRange(){
+  let v = $('swRange').value;
+  if (v === 'custom') v = $('swCustom').value.trim().toUpperCase();
+  const m = v.match(/^(21|22):([0-9A-F]+):([0-9A-F]+)$/i);
+  if (!m) throw new Error('Range must look like 22:2200:22FF or 21:00:FF');
+  const svc = m[1], w = svc==='22' ? 4 : 2, a = parseInt(m[2],16), b = parseInt(m[3],16);
+  if (b < a) throw new Error('End is before start');
+  if (b - a > 4095) throw new Error('Keep each sweep to 4,096 IDs or fewer');
+  if (b >= 16**w) throw new Error('ID too long for this service');
+  return {svc, w, a, b};
+}
+async function runSweep(){
+  let r; try { r = parseRange(); } catch(e){ $('sweepStatus').textContent = e.message; return; }
+  sweepAbort=false; $('sweepStop').classList.remove('hidden');
+  await withBusy(async () => {
+    const total = r.b - r.a + 1; let done=0, hits=0, deadStreak=0, anyAnswer=false;
+    const t0 = Date.now();
+    for (let n=r.a; n<=r.b && !sweepAbort && connected(); n++){
+      const id = n.toString(16).toUpperCase().padStart(r.w,'0');
+      let raw=''; try { raw = await command(r.svc+id, 2500); } catch(e){ /* timeout: treat as no answer */ }
+      const pos = positives(raw, r.svc, id), neg = negatives(raw, r.svc);
+      for (const [ecu,h] of Object.entries(pos)){ addFound(ecu, r.svc, id, h); hits++; log(`FOUND ${ecuName(ecu)} ${r.svc}${id} → ${h.slice(0,40)}`); }
+      if (Object.keys(pos).length || Object.keys(neg).some(e => neg[e] !== '11')) anyAnswer = true;
+      deadStreak = (!Object.keys(pos).length && Object.values(neg).every(c => c==='11')) ? deadStreak+1 : 0;
+      if (!anyAnswer && deadStreak >= 24){ $('sweepStatus').textContent = `Stopped: no module supports service ${r.svc} on broadcast (every reply was "service not supported").`; break; }
+      done++;
+      if (done % 4 === 0 || n === r.b){
+        const rate = done / ((Date.now()-t0)/1000);
+        $('sweepStatus').textContent = `Service ${r.svc} · ${id} · ${done}/${total} · found ${hits} · ${rate.toFixed(1)}/s · about ${Math.max(0,Math.round((total-done)/rate))} s left`;
+        if (hits) renderFound();
+      }
+    }
+    if (!/^Stopped/.test($('sweepStatus').textContent)) $('sweepStatus').textContent = `${sweepAbort?'Stopped':'Finished'} · ${done}/${total} checked · ${hits} found in this sweep.`;
+    renderFound();
+  });
+  $('sweepStop').classList.add('hidden');
+}
+async function runWatch(){
+  const keys = [...document.querySelectorAll('#found input[type=checkbox]:checked')].map(x => x.dataset.key);
+  if (!keys.length){ $('sweepStatus').textContent = 'Tick at least one found ID to watch.'; return; }
+  if (busy) return;
+  stopLive(); busy=true; watching=true; setButtons();
+  $('watch').classList.add('hidden'); $('watchStop').classList.remove('hidden');
+  const first = {};
+  try {
+    while (watching && connected()){
+      const t = new Date().toISOString();
+      for (const k of keys){
+        if (!watching) break;
+        const f = disc.found[k];
+        let raw=''; try { raw = await command(f.svc+f.id, 2500); } catch(e){ continue; }
+        const h = positives(raw, f.svc, f.id)[f.ecu]; if (h == null) continue;
+        const b = (h.match(/../g)||[]).map(x=>parseInt(x,16)), A=b[0], B=b[1];
+        first[k] ??= h;
+        const changed = h !== first[k];
+        const cand = [`A=${A}`, `A−40=${A-40}`]; if (B!==undefined){ cand.push(`AB=${A*256+B}`, `AB/10=${((A*256+B)/10).toFixed(1)}`); }
+        const el = document.getElementById('w-'+k.replace(/\|/g,'-'));
+        if (el) el.innerHTML = `<br><span class="${changed?'warn':'na'}">now ${esc(h.slice(0,24))} · ${esc(cand.join(' · '))}${changed?' · CHANGING':''}</span>`;
+        if (disc.samples.length < 20000) disc.samples.push({t, key:k, hex:h});
+      }
+      await delay(800);
+    }
+  } finally {
+    watching=false; busy=false; setButtons();
+    $('watch').classList.remove('hidden'); $('watchStop').classList.add('hidden'); $('dlDisc').classList.remove('hidden');
+  }
+}
+async function consoleSend(){
+  const v = $('cin').value.replace(/\s/g,'').toUpperCase(); if (!v) return;
+  const out = $('cout'), put = s => { out.textContent += (out.textContent?'\n':'') + s; out.scrollTop = out.scrollHeight; };
+  if (!SAFE.test(v)){ put(`> ${v}\nBlocked: only read-only requests are allowed here.`); return; }
+  if (busy){ put('Busy — stop the current task first.'); return; }
+  try {
+    const raw = await command(v, 6000); put(`> ${v}\n${clean(raw)}`);
+    const d = demux(raw);
+    for (const [ecu,h] of Object.entries(d)){ const a = asciiOf(h.slice(6)); put(`  ${ecuName(ecu)}: ${h}${a?`  “${a}”`:''}${h.startsWith('7F')?`  (${NRC[h.slice(4,6)]||'negative response'})`:''}`); }
+    const svc = v.slice(0,2);
+    if (svc==='21' || svc==='22'){ const id=v.slice(2); for (const [ecu,h] of Object.entries(positives(raw,svc,id))) addFound(ecu,svc,id,h); renderFound(); }
+  } catch(e){ put(`> ${v}\n${e.message}`); }
+}
+function downloadDiscovery(){
+  const blob = new Blob([JSON.stringify({tool:`CR-V OBD Workshop v${VERSION}`, createdAt:new Date().toISOString(), respondingEcus, found:Object.values(disc.found), probes:disc.probes, samples:disc.samples}, null, 2)], {type:'application/json'});
+  const url = URL.createObjectURL(blob), a = document.createElement('a');
+  a.href=url; a.download=`crv-honda-discovery-${new Date().toISOString().replace(/:/g,'-').slice(0,19)}.json`; a.click();
   setTimeout(() => URL.revokeObjectURL(url), 2000);
 }
 
@@ -580,6 +766,14 @@ $('scan').addEventListener('click', scanCodes);
 $('ready').addEventListener('click', readReadiness);
 $('survey').addEventListener('click', runSurvey);
 $('download').addEventListener('click', downloadSurvey);
+$('probeId').addEventListener('click', probeIdentity);
+$('sweep').addEventListener('click', runSweep);
+$('sweepStop').addEventListener('click', () => { sweepAbort = true; });
+$('watch').addEventListener('click', runWatch);
+$('watchStop').addEventListener('click', () => { watching = false; });
+$('dlDisc').addEventListener('click', downloadDiscovery);
+$('csend').addEventListener('click', consoleSend);
+$('cin').addEventListener('keydown', e => { if (e.key === 'Enter') consoleSend(); });
 if (!navigator.bluetooth && !('serial' in navigator)){ setStatus('Open in Chrome on Android'); $('deviceName').textContent='Chrome with Web Serial or Web Bluetooth (HTTPS) is required'; }
 })();
 </script>
