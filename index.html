@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#101923">
-<title>CR‑V OBD Workshop v0.6</title>
+<title>CR‑V OBD Workshop v0.7</title>
 <style>
 :root{color-scheme:dark;--bg:#101923;--panel:#192532;--panel2:#202f3d;--line:#344655;--text:#edf4f7;--muted:#a9bac5;--green:#63d7a4;--amber:#f2bd61;--red:#ff7f79;--blue:#85bdff}
 *{box-sizing:border-box}
@@ -45,12 +45,13 @@ body{margin:0;background:radial-gradient(ellipse at 10% 0%,#1e3341 0,transparent
 .log{height:170px;overflow:auto;background:#0b1218;border:1px solid var(--line);border-radius:11px;padding:10px;font:12px/1.5 ui-monospace,SFMono-Regular,Consolas,monospace;color:#b9d1db;white-space:pre-wrap;word-break:break-all}
 .foot{color:var(--muted);font-size:12px;text-align:center;padding:18px 0}
 .hidden{display:none!important}
+.newtag{display:inline-block;background:var(--amber);color:#2a1d05;font-size:11px;font-weight:800;letter-spacing:.06em;border-radius:6px;padding:2px 7px;margin-left:8px;vertical-align:middle}
 label.small{display:flex;gap:9px;align-items:flex-start;margin:10px 0}
 @media(max-width:600px){.wrap{padding:18px 13px 36px}.connect{align-items:flex-start;flex-direction:column}.btn{width:100%}.badge{display:none}.card{padding:15px}.metrics{grid-template-columns:1fr 1fr;gap:9px}.metric{padding:13px}.mon{grid-template-columns:1fr}}
 </style>
 </head>
 <body><main class="wrap">
-<header class="top"><div><div class="eyebrow">Personal diagnostic prototype · v0.6</div><h1 class="title">CR‑V OBD Workshop</h1><div class="subtitle">Standard engine and emissions data from the 2015 CR‑V 1.6 i‑DTEC. Connect the Vgate iCar Pro BLE, then read live values, fault codes, readiness monitors and a full capability survey of the engine and gearbox ECUs.</div></div><div class="badge">Android · Chrome · BLE</div></header>
+<header class="top"><div><div class="eyebrow">Personal diagnostic prototype · v0.7</div><h1 class="title">CR‑V OBD Workshop</h1><div class="subtitle">Standard engine and emissions data from the 2015 CR‑V 1.6 i‑DTEC. Connect the Vgate iCar Pro BLE, then read live values, fault codes, readiness monitors and a full capability survey of the engine and gearbox ECUs.</div></div><div class="badge">Android · Chrome · BLE</div></header>
 
 <div class="notice"><strong>Scope:</strong> Generic OBD-II services only (01, 02, 03, 06, 07, 09, 0A), addressed to the engine ECU (CAN ID 10) and gearbox ECU (CAN ID 1E). Honda-proprietary data (ABS/VSA, SRS, AWD, body, DPF soot via service 22) is not read. Everything is read-only; code clearing is deliberately not included.</div>
 
@@ -97,19 +98,27 @@ label.small{display:flex;gap:9px;align-items:flex-start;margin:10px 0}
 <p class="small">Asks each module for its standard UDS identity records (part number, software version, serial, VIN). If the gearbox answers, Honda-specific data can be reached with this adapter.</p>
 <div class="row"><button id="probeId" class="btn" disabled>Run identification probe</button></div>
 <div id="probeOut" class="code-list" style="margin-top:10px"></div>
-<h3>2 · Sweep</h3>
+<h3>2 · Sweep <span class="newtag">NEW RANGES</span></h3>
+<p class="small"><b>Next to run:</b> the ★ NEW ranges at the top of the list. 3100–3FFF covers the rest of the area where Honda keeps live data (the engine block 300D and gearbox blocks 3080–309F were found there). Engine running. Download the discovery log afterwards.</p>
 <p class="small">Tries every ID in a range and keeps those that return data. About 5–10 IDs per second, so a 256-ID block takes 30–60 seconds. Ignition on; engine running is better for live values.</p>
 <div class="row">
 <select id="swRange" class="btn">
-<option value="22:F180:F19F">22 · F180–F19F (identification)</option>
+<optgroup label="★ NEW in v0.7 — run these next">
+<option value="22:3100:3FFF" selected>★ NEW · 22 · 3100–3FFF (rest of Honda data area, ~10 min)</option>
+<option value="21:00:FF">★ NEW · 21 · 00–FF (older Honda request style, ~30 s)</option>
+<option value="22:3000:30FF">★ NEW · 22 · 3000–30FF (re-check engine + gearbox blocks)</option>
+</optgroup>
+<optgroup label="Already swept 16 Dec 2026">
+<option value="22:F180:F19F">✓ 22 · F180–F19F (identification — found F181, F190)</option>
+<option value="22:1000:10FF">✓ 22 · 1000–10FF (nothing found)</option>
+<option value="22:2000:20FF">✓ 22 · 2000–20FF (nothing found)</option>
+<option value="22:4000:40FF">✓ 22 · 4000–40FF (nothing found)</option>
+</optgroup>
+<optgroup label="Other ranges">
 <option value="22:0100:01FF">22 · 0100–01FF</option>
-<option value="22:1000:10FF">22 · 1000–10FF</option>
-<option value="22:2000:20FF">22 · 2000–20FF</option>
-<option value="22:3000:30FF">22 · 3000–30FF</option>
-<option value="22:4000:40FF">22 · 4000–40FF</option>
 <option value="22:F400:F4FF">22 · F400–F4FF (OBD mirror)</option>
-<option value="21:00:FF">21 · 00–FF (local IDs)</option>
 <option value="custom">Custom range…</option>
+</optgroup>
 </select>
 <input id="swCustom" class="btn" placeholder="22:2200:22FF" style="width:160px">
 <button id="sweep" class="btn" disabled>Run sweep</button><button id="sweepStop" class="btn hidden">Stop sweep</button>
@@ -131,7 +140,7 @@ label.small{display:flex;gap:9px;align-items:flex-start;margin:10px 0}
 <script>
 (() => {
 'use strict';
-const VERSION = '0.6';
+const VERSION = '0.7';
 const $ = id => document.getElementById(id);
 const logEl = $('log');
 
