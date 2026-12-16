@@ -50,7 +50,7 @@ label.small{display:flex;gap:9px;align-items:flex-start;margin:10px 0}
 </style>
 </head>
 <body><main class="wrap">
-<header class="top"><div><div class="eyebrow">Personal diagnostic prototype · v0.3</div><h1 class="title">CR‑V OBD Workshop</h1><div class="subtitle">Standard engine and emissions data from the 2015 CR‑V 1.6 i‑DTEC. Connect the Vgate iCar Pro BLE, then read live values, fault codes, readiness monitors and a full capability survey of the engine and gearbox ECUs.</div></div><div class="badge">Android · Chrome · BLE</div></header>
+<header class="top"><div><div class="eyebrow">Personal diagnostic prototype · v0.3.1</div><h1 class="title">CR‑V OBD Workshop</h1><div class="subtitle">Standard engine and emissions data from the 2015 CR‑V 1.6 i‑DTEC. Connect the Vgate iCar Pro BLE, then read live values, fault codes, readiness monitors and a full capability survey of the engine and gearbox ECUs.</div></div><div class="badge">Android · Chrome · BLE</div></header>
 
 <div class="notice"><strong>Scope:</strong> Generic OBD-II services only (01, 02, 03, 06, 07, 09, 0A), addressed to the engine ECU (CAN ID 10) and gearbox ECU (CAN ID 1E). Honda-proprietary data (ABS/VSA, SRS, AWD, body, DPF soot via service 22) is not read. Everything is read-only; code clearing is deliberately not included.</div>
 
@@ -104,7 +104,7 @@ const ECUS = {'10':'Engine ECU (CAN ID 10)','1E':'Gearbox ECU (CAN ID 1E)','broa
 let device=null, server=null, tx=null, rx=null, bleInfo=null, transport=null, adapterName='OBD adapter';
 let buffer='', pendingResolve=null, queue=Promise.resolve(), lastTimedOut=false;
 let reading=false, loopTimer=null, busy=false, lastRpm=0;
-let currentEcu=null, canTarget=true, surveyReport=null;
+let currentEcu=null, canTarget=true, useFilter=true, surveyReport=null, lastCmdAt=0, keepAlive=null;
 const decoder = new TextDecoder();
 
 const log = s => { const t=new Date().toLocaleTimeString(); logEl.textContent += `\n[${t}] ${s}`; logEl.scrollTop = logEl.scrollHeight; };
@@ -221,7 +221,7 @@ function command(cmd, timeout=4500){
       let done=false;
       const finish = (fn,v) => { if(done) return; done=true; clearTimeout(timer); pendingResolve=null; fn(v); };
       const timer = setTimeout(() => { lastTimedOut=true; finish(reject, new Error(`Timeout waiting for ${cmd}`)); }, timeout);
-      buffer='';                                                  // never inherit a previous reply
+      buffer=''; lastCmdAt=Date.now();                            // never inherit a previous reply
       pendingResolve = r => finish(resolve, r);
       const bytes = new TextEncoder().encode(cmd + '\r');
       Promise.resolve(transport.write(bytes)).catch(e => finish(reject, e));
@@ -289,7 +289,9 @@ async function connectSerial(){
   const SPP = '00001101-0000-1000-8000-00805f9b34fb';
   try {
     setStatus('Choose paired adapter…');
-    const port = await navigator.serial.requestPort({allowedBluetoothServiceClassIds:[SPP]});
+    let port = null;
+    try { const granted = await navigator.serial.getPorts(); if (granted.length === 1){ port = granted[0]; log('Reusing previously chosen adapter'); } } catch(e){}
+    if (!port) port = await navigator.serial.requestPort({allowedBluetoothServiceClassIds:[SPP]});
     setStatus('Opening serial port…');
     await port.open({baudRate:38400});
     const info = port.getInfo ? port.getInfo() : {};
@@ -315,15 +317,18 @@ async function connectSerial(){
     log(`Serial port open ${JSON.stringify(info)}`);
     setStatus('Connected · initialising', true); setButtons();
     await initElm();
+    // Keep the RFCOMM link from idling out: harmless voltage read after 3 s of silence
+    keepAlive = setInterval(() => { if (connected() && !busy && !reading && Date.now()-lastCmdAt > 3000) command('ATRV', 3000).catch(()=>{}); }, 1500);
     setStatus('Connected · ready', true);
     $('addrMode').textContent = canTarget ? 'Classic Bluetooth · addressing direct to each ECU (engine 10, gearbox 1E).' : 'Classic Bluetooth · broadcast fallback — replies from several ECUs may be mixed.';
     log('Adapter initialised; read-only requests ready');
   } catch(e){
-    log(`Serial connection error: ${e.message||e}`); setStatus('Connection failed');
+    log(`Serial connection error: ${e.message||e}. Unplug/replug the adapter and tap again.`); setStatus('Connection failed');
     if (transport) await transport.close();
   } finally { setButtons(); }
 }
 function disconnected(){
+  if (keepAlive){ clearInterval(keepAlive); keepAlive=null; }
   stopLive(); transport=null; server=null; tx=null; rx=null; currentEcu=null; busy=false; queue=Promise.resolve(); buffer='';
   setButtons(); setStatus('Disconnected'); $('addrMode').textContent='';
   for (const id of ['rpm','temp','volt']) $(id).textContent='—';
@@ -339,20 +344,22 @@ async function initElm(){
     log(`${c} → ${clean(r).slice(0,80)}`);
     if (/\?/.test(r) && c !== 'ATAT1') throw new Error(`Adapter rejected ${c}`);
   }
-  currentEcu=null; canTarget=true;
-  try {
-    await targetEcu('10');
-    const r = await command('0100', 8000);
-    if (!payload(r,'4100')) throw new Error('no reply to 0100');
-    log('Engine ECU answering on direct address 10');
-  } catch(e){
-    log(`Direct ECU addressing not working (${e.message}); falling back to broadcast`);
-    await useBroadcast();
+  canTarget=true;
+  for (const filt of [true, false]){
+    useFilter=filt; currentEcu=null;
+    try {
+      await targetEcu('10');
+      const r = await command('0100', 8000);
+      if (payload(r,'4100')){ log(`Engine ECU answering on direct address 10 (${filt?'with':'without'} receive filter)`); return; }
+      log(`No reply to 0100 ${filt?'with':'without'} receive filter`);
+    } catch(e){ log(`Direct addressing ${filt?'with':'without'} filter failed: ${e.message}`); }
   }
+  log('Direct ECU addressing not working; falling back to broadcast');
+  await useBroadcast();
 }
 async function targetEcu(id){
   if (!canTarget || currentEcu === id) return;
-  for (const c of ['ATCP18', `ATSH DA${id}F1`, `ATCRA 18DAF1${id}`]){
+  for (const c of ['ATCP18', `ATSH DA${id}F1`, useFilter ? `ATCRA 18DAF1${id}` : 'ATCRA']){
     const r = await command(c);
     if (/\?/.test(r)) throw new Error(`adapter rejected ${c}`);
   }
