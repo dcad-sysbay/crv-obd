@@ -144,7 +144,7 @@ const CANDIDATES = [
   ['000018f0-0000-1000-8000-00805f9b34fb','00002af1-0000-1000-8000-00805f9b34fb','00002af0-0000-1000-8000-00805f9b34fb'],
   ['6e400001-b5a3-f393-e0a9-e50e24dcca9e','6e400002-b5a3-f393-e0a9-e50e24dcca9e','6e400003-b5a3-f393-e0a9-e50e24dcca9e']
 ];
-const ECUS = {'10':'Engine ECU (CAN ID 10)','1E':'Gearbox ECU (CAN ID 1E)','broadcast':'All responding ECUs (broadcast)'};
+const ECUS = {'10':'Engine ECU (CAN ID 10)','1E':'Gearbox ECU (CAN ID 1E)','B4':'Windscreen camera (CAN ID B4)','broadcast':'All responding ECUs (broadcast)'};
 
 let device=null, server=null, tx=null, rx=null, bleInfo=null, transport=null, adapterName='OBD adapter';
 let buffer='', pendingResolve=null, queue=Promise.resolve(), lastTimedOut=false;
