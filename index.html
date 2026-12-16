@@ -1,0 +1,519 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#101923">
+<title>CR‑V OBD Workshop v0.2</title>
+<style>
+:root{color-scheme:dark;--bg:#101923;--panel:#192532;--panel2:#202f3d;--line:#344655;--text:#edf4f7;--muted:#a9bac5;--green:#63d7a4;--amber:#f2bd61;--red:#ff7f79;--blue:#85bdff}
+*{box-sizing:border-box}
+body{margin:0;background:radial-gradient(ellipse at 10% 0%,#1e3341 0,transparent 38%),var(--bg);color:var(--text);font:16px/1.45 system-ui,-apple-system,Segoe UI,sans-serif;min-height:100vh}
+.wrap{max-width:980px;margin:auto;padding:22px 18px 48px}
+.top{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;margin:6px 0 22px}
+.eyebrow{color:var(--green);font-size:12px;font-weight:800;letter-spacing:.13em;text-transform:uppercase}
+.title{font-size:clamp(26px,5vw,39px);line-height:1.1;margin:7px 0}
+.subtitle{color:var(--muted);max-width:650px}
+.badge{border:1px solid var(--line);border-radius:999px;padding:8px 11px;color:var(--muted);font-size:12px;white-space:nowrap}
+.notice{border:1px solid #6d5934;background:#342c1c;color:#f5dbad;padding:12px 14px;border-radius:13px;font-size:13px;margin:16px 0}
+.row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.card{background:linear-gradient(145deg,#1b2936,#17232e);border:1px solid var(--line);border-radius:18px;padding:18px;margin:14px 0;box-shadow:0 12px 30px #0002}
+.card h2{font-size:17px;margin:0 0 14px}
+.card h3{font-size:14px;margin:14px 0 8px;color:var(--muted);text-transform:uppercase;letter-spacing:.08em}
+.connect{display:flex;align-items:center;justify-content:space-between;gap:16px}
+.state{display:flex;align-items:center;gap:10px}
+.dot{width:11px;height:11px;border-radius:50%;background:#73828b;box-shadow:0 0 0 4px #73828b20}
+.dot.live{background:var(--green);box-shadow:0 0 0 4px #63d7a420}
+.state strong{display:block}
+.small{color:var(--muted);font-size:13px}
+.btn{border:1px solid var(--line);background:var(--panel2);color:var(--text);font-weight:700;border-radius:12px;padding:12px 15px;font-size:14px;cursor:pointer;min-height:46px}
+.btn.primary{background:var(--green);border-color:var(--green);color:#08251a}
+.btn:disabled{opacity:.5;cursor:default}
+.metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.metric{border:1px solid var(--line);border-radius:15px;background:#111b24;padding:16px}
+.metric .label{font-size:12px;color:var(--muted);text-transform:uppercase;letter-spacing:.08em}
+.metric .value{font-size:clamp(26px,6vw,40px);font-weight:750;line-height:1.1;margin:9px 0 4px;font-variant-numeric:tabular-nums}
+.unit{font-size:14px;color:var(--muted);font-weight:550}
+.diagline{display:flex;justify-content:space-between;align-items:center;gap:14px}
+.code-list{display:grid;gap:9px}
+.code{background:#111b24;border:1px solid var(--line);padding:12px;border-radius:11px}
+.code b{color:var(--amber);margin-right:8px}
+.mon{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.mon div{background:#111b24;border:1px solid var(--line);border-radius:10px;padding:10px;font-size:14px;display:flex;justify-content:space-between;gap:8px}
+.ok{color:var(--green);font-weight:700}.warn{color:var(--amber);font-weight:700}.bad{color:var(--red);font-weight:700}.na{color:var(--muted)}
+.empty{color:var(--muted);padding:13px;border:1px dashed var(--line);border-radius:11px}
+.log{height:170px;overflow:auto;background:#0b1218;border:1px solid var(--line);border-radius:11px;padding:10px;font:12px/1.5 ui-monospace,SFMono-Regular,Consolas,monospace;color:#b9d1db;white-space:pre-wrap;word-break:break-all}
+.foot{color:var(--muted);font-size:12px;text-align:center;padding:18px 0}
+.hidden{display:none!important}
+label.small{display:flex;gap:9px;align-items:flex-start;margin:10px 0}
+@media(max-width:600px){.wrap{padding:18px 13px 36px}.connect{align-items:flex-start;flex-direction:column}.btn{width:100%}.badge{display:none}.card{padding:15px}.metrics{grid-template-columns:1fr 1fr;gap:9px}.metric{padding:13px}.mon{grid-template-columns:1fr}}
+</style>
+</head>
+<body><main class="wrap">
+<header class="top"><div><div class="eyebrow">Personal diagnostic prototype · v0.2</div><h1 class="title">CR‑V OBD Workshop</h1><div class="subtitle">Standard engine and emissions data from the 2015 CR‑V 1.6 i‑DTEC. Connect the Vgate iCar Pro BLE, then read live values, fault codes, readiness monitors and a full capability survey of the engine and gearbox ECUs.</div></div><div class="badge">Android · Chrome · BLE</div></header>
+
+<div class="notice"><strong>Scope:</strong> Generic OBD-II services only (01, 02, 03, 06, 07, 09, 0A), addressed to the engine ECU (CAN ID 10) and gearbox ECU (CAN ID 1E). Honda-proprietary data (ABS/VSA, SRS, AWD, body, DPF soot via service 22) is not read. Everything is read-only; code clearing is deliberately not included.</div>
+
+<section class="card"><div class="connect"><div class="state"><span id="dot" class="dot"></span><div><strong id="status">Not connected</strong><div id="deviceName" class="small">Vgate iCar Pro BLE 4.0</div></div></div><div class="row"><button id="connect" class="btn primary">Connect adapter</button><button id="disconnect" class="btn hidden">Disconnect</button></div></div><div id="addrMode" class="small" style="margin-top:10px"></div></section>
+
+<section class="card"><h2>Live engine data</h2>
+<div class="metrics">
+<div class="metric"><div class="label">Engine speed</div><div class="value"><span id="rpm">—</span> <span class="unit">rpm</span></div><div id="rpmNote" class="small">Waiting for connection</div></div>
+<div class="metric"><div class="label">Coolant</div><div class="value"><span id="temp">—</span> <span class="unit">°C</span></div><div id="tempNote" class="small">Waiting for connection</div></div>
+<div class="metric"><div class="label">Battery at port</div><div class="value"><span id="volt">—</span> <span class="unit">V</span></div><div id="voltNote" class="small">Waiting for connection</div></div>
+</div>
+<div class="row" style="margin-top:14px"><button id="live" class="btn" disabled>Start live readings</button><button id="stop" class="btn hidden">Stop readings</button></div></section>
+
+<section class="card"><div class="diagline"><h2 style="margin:0">Fault codes</h2><button id="scan" class="btn" disabled>Scan engine &amp; gearbox</button></div>
+<p class="small">Reads stored (03), pending (07) and permanent (0A) codes from each ECU. Permanent codes can only be cleared by the ECU itself after the fault's monitor passes, and they matter for the NCT. A code indicates a detected condition, not automatically a failed part.</p>
+<div id="codes" class="empty">Connect to scan.</div></section>
+
+<section class="card"><div class="diagline"><h2 style="margin:0">Readiness monitors</h2><button id="ready" class="btn" disabled>Read readiness</button></div>
+<p class="small">Decodes service 01 PID 01 from the engine ECU: MIL status, code count, and whether each emissions monitor has completed since codes were last cleared or the battery was disconnected.</p>
+<div id="readiness" class="empty">Connect to read.</div></section>
+
+<section class="card"><h2>Capability survey</h2>
+<p class="small">Read-only survey of the adapter and each ECU: supported live-data PIDs with decoded current values, freeze frame, on-board monitor tests (06), vehicle information (09) and all three code states.</p>
+<label class="small"><input id="surveyGearbox" type="checkbox" checked style="margin-top:4px"><span>Include the gearbox ECU (CAN ID 1E).</span></label>
+<label class="small"><input id="includeIdentity" type="checkbox" checked style="margin-top:4px"><span>Include VIN, calibration IDs and CVNs. The downloaded log will identify your vehicle if this is ticked.</span></label>
+<div class="row"><button id="survey" class="btn" disabled>Run read-only survey</button><button id="download" class="btn hidden">Download survey log</button></div>
+<div id="surveyStatus" class="small" style="margin-top:10px">Connect first. With the gearbox included the survey takes one to three minutes.</div>
+<div id="surveySummary" class="code-list" style="margin-top:10px"></div></section>
+
+<section class="card"><h2>Connection log</h2><div id="log" class="log">Ready. Open this page over HTTPS in Chrome on Android and connect to the Vgate.</div></section>
+<div class="foot">Runs entirely in the browser. Web Bluetooth needs Chrome on Android (or desktop Chrome) and a secure (HTTPS) page.</div>
+</main>
+<script>
+(() => {
+'use strict';
+const VERSION = '0.2';
+const $ = id => document.getElementById(id);
+const logEl = $('log');
+
+/* ---------- BLE serial candidates: [service, write characteristic, notify characteristic] ---------- */
+const CANDIDATES = [
+  // Vgate iCar Pro BLE / vLinker family (single characteristic for write + notify)
+  ['e7810a71-73ae-499d-8c15-faa9aef0c3f2','bef8d6c9-9c21-4c9e-b632-bd58c1009f9f','bef8d6c9-9c21-4c9e-b632-bd58c1009f9f'],
+  ['0000fff0-0000-1000-8000-00805f9b34fb','0000fff2-0000-1000-8000-00805f9b34fb','0000fff1-0000-1000-8000-00805f9b34fb'],
+  ['0000ffe0-0000-1000-8000-00805f9b34fb','0000ffe1-0000-1000-8000-00805f9b34fb','0000ffe1-0000-1000-8000-00805f9b34fb'],
+  ['000018f0-0000-1000-8000-00805f9b34fb','00002af1-0000-1000-8000-00805f9b34fb','00002af0-0000-1000-8000-00805f9b34fb'],
+  ['6e400001-b5a3-f393-e0a9-e50e24dcca9e','6e400002-b5a3-f393-e0a9-e50e24dcca9e','6e400003-b5a3-f393-e0a9-e50e24dcca9e']
+];
+const ECUS = {'10':'Engine ECU (CAN ID 10)','1E':'Gearbox ECU (CAN ID 1E)','broadcast':'All responding ECUs (broadcast)'};
+
+let device=null, server=null, tx=null, rx=null, bleInfo=null;
+let buffer='', pendingResolve=null, queue=Promise.resolve(), lastTimedOut=false;
+let reading=false, loopTimer=null, busy=false, lastRpm=0;
+let currentEcu=null, canTarget=true, surveyReport=null;
+const decoder = new TextDecoder();
+
+const log = s => { const t=new Date().toLocaleTimeString(); logEl.textContent += `\n[${t}] ${s}`; logEl.scrollTop = logEl.scrollHeight; };
+const esc = s => String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+const delay = ms => new Promise(r => setTimeout(r, ms));
+const setStatus = (s,on=false) => { $('status').textContent=s; $('dot').classList.toggle('live',on); };
+const connected = () => !!(server && server.connected && tx && rx);
+function setButtons(){
+  const on = connected();
+  $('connect').classList.toggle('hidden', on);
+  $('disconnect').classList.toggle('hidden', !on);
+  for (const id of ['live','scan','ready','survey']) $(id).disabled = !on || busy;
+}
+
+/* PARSERS-START */
+const hex2 = n => n.toString(16).toUpperCase().padStart(2,'0');
+const respOf = svc => hex2(parseInt(svc,16) + 0x40);
+const clean = raw => String(raw||'').replace(/>/g,'').replace(/\s+/g,' ').trim();
+const isNoData = raw => /NO DATA|UNABLE|CAN ERROR|BUS ERROR|STOPPED|\?/i.test(raw||'');
+
+// Flatten an ELM327 reply into one hex string: drops prompts, status lines,
+// ISO-TP length lines ("00A") and multi-frame prefixes ("0:", "1:").
+function frames(raw){
+  return String(raw||'').replace(/>/g,'')
+    .split(/[\r\n]+/)
+    .map(l => l.trim().replace(/^[0-9A-F]:\s*/i,''))
+    .filter(l => l && !/^[0-9A-F]{3}$/i.test(l) && !/^(SEARCHING|NO DATA|BUS INIT|STOPPED|OK|\?|CAN ERROR|BUS ERROR|UNABLE)/i.test(l))
+    .join('').replace(/\s/g,'').toUpperCase();
+}
+function payload(raw, marker){
+  const h = frames(raw), i = h.indexOf(marker);
+  return i < 0 ? null : h.slice(i + marker.length);
+}
+// Parse a 4-byte "supported PIDs" bitmap. Returns {ids, more}.
+function bitmap(hex, base){
+  if (!hex || hex.length < 8 || !/^[0-9A-F]{8}/.test(hex)) return null;
+  const bits = parseInt(hex.slice(0,8),16) >>> 0, ids=[]; let more=false;
+  for (let i=0;i<32;i++) if ((bits >>> (31-i)) & 1){ const n=base+i+1; if (i===31) more=true; else ids.push(n); }
+  return {ids, more};
+}
+// CAN replies to 03/07/0A: <svc+40> <count> <code hi> <code lo> ...
+function parseDtcs(raw, marker){
+  const h = frames(raw), i = h.indexOf(marker);
+  if (i < 0) return null;
+  const n = parseInt(h.substr(i+2,2),16);
+  if (!Number.isFinite(n)) return [];
+  const out=[];
+  for (let k=0;k<n;k++){
+    const v = parseInt(h.substr(i+4+k*4,4),16);
+    if (!Number.isFinite(v) || v===0) continue;
+    out.push('PCBU'[(v>>14)&3] + ((v>>12)&3) + ((v>>8)&15).toString(16) + ((v>>4)&15).toString(16) + (v&15).toString(16));
+  }
+  return out.map(c => c.toUpperCase());
+}
+// Service 01 PID 01 (SAE J1979): A = MIL + DTC count, B = common monitors + ignition type, C = available, D = incomplete.
+function decodeReadiness(hex){
+  if (!hex || hex.length < 8) return null;
+  const [A,B,C,D] = [0,2,4,6].map(i => parseInt(hex.substr(i,2),16));
+  const diesel = !!(B & 8);
+  const common = [['Misfire',0],['Fuel system',1],['Comprehensive components',2]]
+    .map(([name,b]) => ({name, supported:!!(B & (1<<b)), complete:!(B & (1<<(b+4)))}));
+  const names = diesel
+    ? ['NMHC catalyst','NOx/SCR aftertreatment',null,'Boost pressure',null,'Exhaust gas sensor','PM filter (DPF)','EGR/VVT']
+    : ['Catalyst','Heated catalyst','Evaporative system','Secondary air','A/C refrigerant','O2 sensor','O2 sensor heater','EGR/VVT'];
+  const specific = names.map((name,b) => name && ({name, supported:!!(C & (1<<b)), complete:!(D & (1<<b))})).filter(Boolean);
+  return {mil:!!(A & 128), dtcCount:A & 127, ignition: diesel ? 'compression' : 'spark', monitors:[...common, ...specific]};
+}
+const PIDS = {
+  0x01:['Monitor status', h => decodeReadiness(h.slice(0,8)), ''],
+  0x04:['Calculated engine load', h => +(B(h,0)*100/255).toFixed(1), '%'],
+  0x05:['Coolant temperature', h => B(h,0)-40, '°C'],
+  0x0B:['Intake manifold pressure', h => B(h,0), 'kPa'],
+  0x0C:['Engine speed', h => Math.round((B(h,0)*256+B(h,1))/4), 'rpm'],
+  0x0D:['Vehicle speed', h => B(h,0), 'km/h'],
+  0x0F:['Intake air temperature', h => B(h,0)-40, '°C'],
+  0x10:['MAF air flow', h => +((B(h,0)*256+B(h,1))/100).toFixed(2), 'g/s'],
+  0x11:['Throttle position', h => +(B(h,0)*100/255).toFixed(1), '%'],
+  0x1C:['OBD standard', h => B(h,0), ''],
+  0x1F:['Run time since start', h => B(h,0)*256+B(h,1), 's'],
+  0x21:['Distance with MIL on', h => B(h,0)*256+B(h,1), 'km'],
+  0x2F:['Fuel level', h => +(B(h,0)*100/255).toFixed(1), '%'],
+  0x30:['Warm-ups since codes cleared', h => B(h,0), ''],
+  0x31:['Distance since codes cleared', h => B(h,0)*256+B(h,1), 'km'],
+  0x33:['Barometric pressure', h => B(h,0), 'kPa'],
+  0x42:['Control module voltage', h => +((B(h,0)*256+B(h,1))/1000).toFixed(2), 'V'],
+  0x46:['Ambient air temperature', h => B(h,0)-40, '°C'],
+  0x4D:['Time run with MIL on', h => B(h,0)*256+B(h,1), 'min'],
+  0x4E:['Time since codes cleared', h => B(h,0)*256+B(h,1), 'min'],
+  0x5C:['Engine oil temperature', h => B(h,0)-40, '°C'],
+  0xA6:['Odometer', h => +(((B(h,0)*2**24)+(B(h,1)<<16)+(B(h,2)<<8)+B(h,3))/10).toFixed(1), 'km']
+};
+function B(h,i){ const v=parseInt(h.substr(i*2,2),16); if(!Number.isFinite(v)) throw new Error('short'); return v; }
+function decodePid(n, hex){
+  if (hex == null) return null;
+  const def = PIDS[n];
+  if (!def) return {raw:hex};
+  try { return {name:def[0], value:def[1](hex), unit:def[2], raw:hex}; } catch(e){ return {name:def[0], raw:hex}; }
+}
+/* PARSERS-END */
+
+/* ---------- BLE transport ---------- */
+function onNotify(e){
+  buffer += decoder.decode(e.target.value, {stream:true});
+  if (buffer.includes('>')){ const r=buffer; buffer=''; if (pendingResolve) pendingResolve(r); }
+}
+function command(cmd, timeout=4500){
+  if (!tx || !rx) return Promise.reject(new Error('Adapter is not connected'));
+  const p = queue.then(async () => {
+    if (lastTimedOut){ await delay(400); lastTimedOut=false; }   // let a late reply / STOPPED drain
+    return new Promise((resolve,reject) => {
+      let done=false;
+      const finish = (fn,v) => { if(done) return; done=true; clearTimeout(timer); pendingResolve=null; fn(v); };
+      const timer = setTimeout(() => { lastTimedOut=true; finish(reject, new Error(`Timeout waiting for ${cmd}`)); }, timeout);
+      buffer='';                                                  // never inherit a previous reply
+      pendingResolve = r => finish(resolve, r);
+      const bytes = new TextEncoder().encode(cmd + '\r');
+      const w = tx.properties.write ? tx.writeValueWithResponse(bytes) : tx.writeValueWithoutResponse(bytes);
+      w.catch(e => finish(reject, e));
+    });
+  });
+  queue = p.catch(() => {});
+  return p;
+}
+async function findSerial(srv){
+  for (const [s,w,n] of CANDIDATES){
+    try {
+      const svc = await srv.getPrimaryService(s);
+      const wc = await svc.getCharacteristic(w);
+      const nc = n===w ? wc : await svc.getCharacteristic(n);
+      return {service:svc, write:wc, notify:nc};
+    } catch(e){ /* try next */ }
+  }
+  let services=[]; try { services = await srv.getPrimaryServices(); } catch(e){}
+  for (const svc of services){
+    const chars = await svc.getCharacteristics();
+    const wc = chars.find(c => c.properties.write || c.properties.writeWithoutResponse);
+    const nc = chars.find(c => c.properties.notify || c.properties.indicate);
+    if (wc && nc) return {service:svc, write:wc, notify:nc};
+  }
+  return null;
+}
+async function connect(){
+  if (!navigator.bluetooth){ setStatus('Web Bluetooth unavailable'); log('Use Chrome on Android, served over HTTPS.'); return; }
+  try {
+    setStatus('Choose adapter…');
+    device = await navigator.bluetooth.requestDevice({acceptAllDevices:true, optionalServices:CANDIDATES.map(x=>x[0])});
+    $('deviceName').textContent = device.name || 'BLE OBD adapter';
+    device.addEventListener('gattserverdisconnected', disconnected);
+    setStatus('Connecting…');
+    server = await device.gatt.connect();
+    log(`Connected to ${device.name||'BLE device'}; finding serial service`);
+    const found = await findSerial(server);
+    if (!found) throw new Error('No BLE serial service found. Check the adapter model or firmware.');
+    tx = found.write; rx = found.notify;
+    const props = c => Object.keys(Object.getPrototypeOf(c.properties)).filter(k => c.properties[k] === true);
+    bleInfo = {service:found.service.uuid, write:tx.uuid, notify:rx.uuid, writeProperties:props(tx), notifyProperties:props(rx)};
+    log(`Serial service ${found.service.uuid}`);
+    await rx.startNotifications();
+    rx.addEventListener('characteristicvaluechanged', onNotify);
+    setStatus('Connected · initialising', true); setButtons();
+    await initElm();
+    setStatus('Connected · ready', true);
+    $('addrMode').textContent = canTarget ? 'Addressing: direct to each ECU (engine 10, gearbox 1E).' : 'Addressing: broadcast fallback — replies from several ECUs may be mixed.';
+    log('Adapter initialised; read-only requests ready');
+  } catch(e){
+    log(`Connection error: ${e.message||e}`); setStatus('Connection failed');
+    if (device?.gatt?.connected) device.gatt.disconnect();
+  } finally { setButtons(); }
+}
+function disconnected(){
+  stopLive(); server=null; tx=null; rx=null; currentEcu=null; busy=false; queue=Promise.resolve(); buffer='';
+  setButtons(); setStatus('Disconnected'); $('addrMode').textContent='';
+  for (const id of ['rpm','temp','volt']) $(id).textContent='—';
+  for (const id of ['rpmNote','tempNote','voltNote']) $(id).textContent='Not connected';
+  log('Adapter disconnected');
+}
+
+/* ---------- ELM327 set-up and ECU addressing ---------- */
+async function initElm(){
+  const steps = [['ATZ',7000],['ATE0'],['ATL0'],['ATS1'],['ATH0'],['ATAT1'],['ATSP7'],['ATCAF1']];
+  for (const [c,t] of steps){
+    const r = await command(c, t||3000);
+    log(`${c} → ${clean(r).slice(0,80)}`);
+    if (/\?/.test(r) && c !== 'ATAT1') throw new Error(`Adapter rejected ${c}`);
+  }
+  currentEcu=null; canTarget=true;
+  try {
+    await targetEcu('10');
+    const r = await command('0100', 8000);
+    if (!payload(r,'4100')) throw new Error('no reply to 0100');
+    log('Engine ECU answering on direct address 10');
+  } catch(e){
+    log(`Direct ECU addressing not working (${e.message}); falling back to broadcast`);
+    await useBroadcast();
+  }
+}
+async function targetEcu(id){
+  if (!canTarget || currentEcu === id) return;
+  for (const c of ['ATCP18', `ATSH DA${id}F1`, `ATCRA 18DAF1${id}`]){
+    const r = await command(c);
+    if (/\?/.test(r)) throw new Error(`adapter rejected ${c}`);
+  }
+  currentEcu = id; log(`Addressing ${ECUS[id]}`);
+}
+async function useBroadcast(){
+  canTarget=false; currentEcu='broadcast';
+  for (const c of ['ATCRA','ATCP18','ATSH DB33F1']){ try { await command(c); } catch(e){} }
+}
+const ecuList = (withGearbox=true) => canTarget ? (withGearbox ? ['10','1E'] : ['10']) : ['broadcast'];
+
+/* ---------- Live data ---------- */
+async function poll(){
+  await targetEcu('10');
+  try {
+    const p = payload(await command('010C'),'410C'); if (!p || p.length<4) throw 0;
+    lastRpm = Math.round((parseInt(p.slice(0,2),16)*256 + parseInt(p.slice(2,4),16))/4);
+    $('rpm').textContent = lastRpm; $('rpmNote').textContent = lastRpm>300 ? 'Engine running' : 'Engine off';
+  } catch(e){ $('rpmNote').textContent='RPM unavailable'; }
+  try {
+    const p = payload(await command('0105'),'4105'); if (!p || p.length<2) throw 0;
+    const t = parseInt(p.slice(0,2),16)-40;
+    $('temp').textContent = t; $('tempNote').textContent = t>=80 ? 'At operating temperature' : 'Warming up';
+  } catch(e){ $('tempNote').textContent='Coolant unavailable'; }
+  try {
+    const m = clean(await command('ATRV')).match(/(\d+(?:\.\d+)?)\s*V/i); if (!m) throw 0;
+    const v = parseFloat(m[1]); $('volt').textContent = v.toFixed(1);
+    let note, cls;
+    if (lastRpm>300){ if (v<13.2){note='Low for charging';cls='warn'} else if (v>14.9){note='High — check regulator';cls='bad'} else {note='Charging normally';cls='ok'} }
+    else { if (v<12.0){note='Battery low';cls='bad'} else if (v<12.4){note='Battery part-charged';cls='warn'} else {note='Battery healthy at rest';cls='ok'} }
+    $('voltNote').innerHTML = `<span class="${cls}">${note}</span>`;
+  } catch(e){ $('voltNote').textContent='Voltage unavailable'; }
+}
+async function startLive(){
+  if (reading || busy) return; reading=true;
+  $('live').classList.add('hidden'); $('stop').classList.remove('hidden'); log('Live readings started');
+  while (reading && connected()){ await poll(); if (reading) await new Promise(r => loopTimer=setTimeout(r,1200)); }
+}
+function stopLive(){
+  if (reading) log('Live readings stopped');
+  reading=false; if (loopTimer) clearTimeout(loopTimer);
+  $('live').classList.remove('hidden'); $('stop').classList.add('hidden');
+}
+
+/* ---------- Fault codes ---------- */
+const DTC_SVCS = [['03','43','Stored'],['07','47','Pending'],['0A','4A','Permanent']];
+async function readDtcs(ecu){
+  await targetEcu(ecu);
+  const res = {};
+  for (const [svc,marker,label] of DTC_SVCS){
+    try { const raw = await command(svc, 6000); res[label] = {raw:clean(raw), codes:parseDtcs(raw, marker)}; }
+    catch(e){ res[label] = {error:e.message, codes:null}; }
+  }
+  return res;
+}
+async function withBusy(fn){
+  if (busy) return; stopLive(); busy=true; setButtons();
+  try { await fn(); } finally { busy=false; setButtons(); try { await targetEcu('10'); } catch(e){} }
+}
+function renderDtcBlock(ecu, res){
+  const answered = Object.values(res).some(r => r.codes !== null);
+  if (!answered) return `<div class="code"><b>${esc(ECUS[ecu])}</b> <span class="na">No reply to generic code requests (this module may not support them).</span></div>`;
+  const items = [];
+  for (const [label, r] of Object.entries(res)){
+    if (r.codes === null) { items.push(`<span class="na">${label}: no reply</span>`); continue; }
+    items.push(r.codes.length ? `<span class="warn">${label}: ${r.codes.map(esc).join(', ')}</span>` : `<span class="ok">${label}: none</span>`);
+  }
+  return `<div class="code"><b>${esc(ECUS[ecu])}</b><br>${items.join(' · ')}</div>`;
+}
+async function scanCodes(){
+  await withBusy(async () => {
+    const box=$('codes'); box.className='empty'; box.textContent='Scanning…';
+    const blocks=[];
+    for (const ecu of ecuList(true)){
+      try { const res = await readDtcs(ecu); blocks.push(renderDtcBlock(ecu,res));
+        log(`Codes ${ecu}: ` + Object.entries(res).map(([k,v]) => `${k}=${v.codes===null?'n/a':(v.codes.join(',')||'none')}`).join(' '));
+      } catch(e){ blocks.push(`<div class="code"><b>${esc(ECUS[ecu])}</b> <span class="bad">Scan failed: ${esc(e.message)}</span></div>`); }
+    }
+    box.className='code-list'; box.innerHTML=blocks.join('');
+  });
+}
+
+/* ---------- Readiness ---------- */
+function renderReadiness(r){
+  if (!r) return '<div class="empty">No readiness data returned.</div>';
+  const mon = r.monitors.map(m => {
+    const s = !m.supported ? '<span class="na">Not supported</span>' : m.complete ? '<span class="ok">Complete</span>' : '<span class="warn">Not complete</span>';
+    return `<div><span>${esc(m.name)}</span>${s}</div>`;
+  }).join('');
+  const incomplete = r.monitors.filter(m => m.supported && !m.complete).length;
+  return `<div class="code-list"><div class="code">MIL (check-engine light): ${r.mil?'<span class="bad">ON</span>':'<span class="ok">Off</span>'} · Confirmed codes: ${r.dtcCount} · Engine type: ${r.ignition} ignition · ${incomplete?`<span class="warn">${incomplete} monitor(s) not yet complete</span>`:'<span class="ok">All supported monitors complete</span>'}</div><div class="mon">${mon}</div></div>`;
+}
+async function readReadiness(){
+  await withBusy(async () => {
+    const box=$('readiness'); box.className='empty'; box.textContent='Reading…';
+    try {
+      await targetEcu(canTarget ? '10' : 'broadcast');
+      const p = payload(await command('0101', 6000), '4101');
+      const r = decodeReadiness(p && p.slice(0,8));
+      box.className=''; box.innerHTML = renderReadiness(r);
+      if (r) log(`Readiness: MIL ${r.mil?'on':'off'}, ${r.dtcCount} codes, incomplete: ${r.monitors.filter(m=>m.supported&&!m.complete).map(m=>m.name).join(', ')||'none'}`);
+    } catch(e){ box.className='empty'; box.textContent=`Read failed: ${e.message}`; }
+  });
+}
+
+/* ---------- Capability survey ---------- */
+async function runSurvey(){
+  await withBusy(async () => {
+    const includeId = $('includeIdentity').checked;
+    surveyReport = {
+      tool:`CR-V OBD Workshop v${VERSION}`, createdAt:new Date().toISOString(),
+      vehicle:'2015 Honda CR-V 1.6 i-DTEC AWD 9-speed automatic (user provided)',
+      adapter:{name:device?.name||'BLE OBD adapter', gatt:bleInfo},
+      addressing: canTarget ? 'physical (29-bit, per ECU)' : 'functional broadcast fallback',
+      identityIncluded: includeId,
+      scope:'Read-only generic OBD survey. Does not enumerate Honda proprietary (service 22) data.',
+      ecus:{}, results:[]
+    };
+    $('download').classList.add('hidden'); $('surveySummary').innerHTML='';
+    const status = s => { $('surveyStatus').textContent = s; };
+    const record = async (ecu, kind, cmd, identifying=false, timeout=6500) => {
+      const item = {ecu, kind, command:cmd}; let raw='';
+      try {
+        raw = await command(cmd, timeout);
+        if (identifying && !includeId){ item.response='[redacted by user setting]'; item.redactedByUser=true; }
+        else item.response = clean(raw);
+        log(`[${ecu}] ${cmd} → ${identifying&&!includeId ? '[redacted]' : (clean(raw).slice(0,90)||'(no data)')}`);
+      } catch(e){ item.error=e.message; log(`[${ecu}] ${cmd} → ERROR: ${e.message}`); }
+      surveyReport.results.push(item); return raw;
+    };
+    const chainSupport = async (ecu, svc) => {
+      const ids=[]; let base=0;
+      for (let b=0;b<8;b++){
+        const pid = hex2(base), raw = await record(ecu, `supported-${svc}`, svc+pid);
+        const bm = bitmap(payload(raw, respOf(svc)+pid), base);
+        if (!bm) break;
+        ids.push(...bm.ids);
+        if (!bm.more) break;
+        base += 32;
+      }
+      return ids;
+    };
+    try {
+      status('Surveying adapter…');
+      for (const c of ['ATI','AT@1','ATDP','ATDPN','ATRV']) await record('adapter','adapter',c);
+      for (const ecu of ecuList($('surveyGearbox').checked)){
+        status(`Surveying ${ECUS[ecu]}…`);
+        try { await targetEcu(ecu); } catch(e){ log(`Could not address ${ecu}: ${e.message}`); continue; }
+        const e = {name:ECUS[ecu]};
+        e.service01 = (await chainSupport(ecu,'01')).map(n => '01'+hex2(n));
+        e.values = {};
+        for (const pid of e.service01){
+          const n = parseInt(pid.slice(2),16);
+          const raw = await record(ecu,'current-pid-value',pid);
+          e.values[pid] = decodePid(n, payload(raw,'41'+hex2(n)));
+        }
+        e.readiness = e.values['0101']?.value || null;
+        await record(ecu,'freeze-frame-supported-pids','020000');
+        await record(ecu,'freeze-frame-dtc','020200');
+        e.service06 = (await chainSupport(ecu,'06')).map(n => hex2(n));
+        for (const mid of e.service06) await record(ecu,'monitor-test-result','06'+mid);
+        e.service09 = (await chainSupport(ecu,'09')).map(n => hex2(n));
+        const info = [[0x02,'vin',true],[0x04,'calibration-id',true],[0x06,'cvn',true],[0x08,'iupr-spark',false],[0x0A,'ecu-name',false],[0x0B,'iupr-compression-ignition',false]];
+        for (const [id,label,idf] of info) if (e.service09.includes(hex2(id))) await record(ecu,`vehicle-information-${label}`,'09'+hex2(id),idf);
+        e.dtcs = {};
+        for (const [svc,marker,label] of DTC_SVCS){ const raw = await record(ecu,'trouble-codes',svc); e.dtcs[label] = raw ? parseDtcs(raw,marker) : null; }
+        surveyReport.ecus[ecu] = e;
+      }
+      surveyReport.finishedAt = new Date().toISOString();
+      status(`Survey complete · ${surveyReport.results.length} requests recorded.`);
+      log('Capability survey complete; log ready to download');
+    } catch(e){
+      surveyReport.finishedAt = new Date().toISOString(); surveyReport.fatalError = e.message;
+      status(`Survey stopped: ${e.message}. Partial log available.`); log(`Survey stopped: ${e.message}`);
+    }
+    renderSurvey(); $('download').classList.remove('hidden');
+  });
+}
+function renderSurvey(){
+  if (!surveyReport) return;
+  const lines = [`Adapter: ${surveyReport.adapter.name} · ${surveyReport.addressing}`];
+  for (const [ecu,e] of Object.entries(surveyReport.ecus)){
+    const v = e.values || {};
+    const pick = pid => v[pid]?.value != null ? `${v[pid].value}${v[pid].unit?' '+v[pid].unit:''}` : null;
+    const dt = Object.entries(e.dtcs||{}).map(([k,c]) => `${k}: ${c===null?'n/a':(c.length?c.join(', '):'none')}`).join(' · ');
+    const facts = [['Warm-ups since codes cleared','0130'],['Distance since codes cleared','0131'],['Time since codes cleared','014E'],['Distance with MIL on','0121']]
+      .map(([n,p]) => pick(p) ? `${n}: ${pick(p)}` : null).filter(Boolean).join(' · ');
+    const rd = e.readiness ? `Readiness: MIL ${e.readiness.mil?'ON':'off'}; not complete: ${e.readiness.monitors.filter(m=>m.supported&&!m.complete).map(m=>m.name).join(', ')||'none'}` : 'Readiness: not reported';
+    lines.push(`<b>${esc(e.name)}</b><br>Service 01 PIDs: ${e.service01.length} · Service 06 monitor IDs: ${e.service06.length} · Service 09 types: ${esc(e.service09.join(', ')||'none')}<br>${esc(rd)}<br>${esc(dt)}${facts?'<br>'+esc(facts):''}`);
+  }
+  $('surveySummary').innerHTML = lines.map(x => `<div class="code">${x.startsWith('<b>')?x:esc(x)}</div>`).join('');
+}
+function downloadSurvey(){
+  if (!surveyReport) return;
+  const blob = new Blob([JSON.stringify(surveyReport,null,2)], {type:'application/json'});
+  const url = URL.createObjectURL(blob), a = document.createElement('a');
+  a.href=url; a.download=`crv-obd-survey-${new Date().toISOString().replace(/:/g,'-').slice(0,19)}.json`; a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 2000);
+}
+
+/* ---------- Wiring ---------- */
+$('connect').addEventListener('click', connect);
+$('disconnect').addEventListener('click', () => device?.gatt?.disconnect());
+$('live').addEventListener('click', startLive);
+$('stop').addEventListener('click', stopLive);
+$('scan').addEventListener('click', scanCodes);
+$('ready').addEventListener('click', readReadiness);
+$('survey').addEventListener('click', runSurvey);
+$('download').addEventListener('click', downloadSurvey);
+if (!navigator.bluetooth){ setStatus('Open in Chrome on Android'); $('deviceName').textContent='Web Bluetooth (HTTPS) is required'; }
+})();
+</script>
+</body></html>
