@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#101923">
-<title>CR‑V OBD Workshop v0.8</title>
+<title>CR‑V OBD Workshop v0.9</title>
 <style>
 :root{color-scheme:dark;--bg:#101923;--panel:#192532;--panel2:#202f3d;--line:#344655;--text:#edf4f7;--muted:#a9bac5;--green:#63d7a4;--amber:#f2bd61;--red:#ff7f79;--blue:#85bdff}
 *{box-sizing:border-box}
@@ -45,13 +45,42 @@ body{margin:0;background:radial-gradient(ellipse at 10% 0%,#1e3341 0,transparent
 .log{height:170px;overflow:auto;background:#0b1218;border:1px solid var(--line);border-radius:11px;padding:10px;font:12px/1.5 ui-monospace,SFMono-Regular,Consolas,monospace;color:#b9d1db;white-space:pre-wrap;word-break:break-all}
 .foot{color:var(--muted);font-size:12px;text-align:center;padding:18px 0}
 .hidden{display:none!important}
+.overlay{position:fixed;inset:0;z-index:50;background:radial-gradient(ellipse at 50% 0%,#14222e 0,#070b0f 60%);color:var(--text);display:flex;flex-direction:column;padding:max(14px,env(safe-area-inset-top)) 18px 14px;overflow:auto}
+.otop{display:flex;align-items:center;gap:12px}.otop .tt{font-weight:800;letter-spacing:.08em;text-transform:uppercase;font-size:13px;color:var(--muted);flex:1}
+.live-dot{width:10px;height:10px;border-radius:50%;background:var(--green);box-shadow:0 0 12px var(--green)}
+.big-temp{font-size:clamp(96px,24vw,220px);font-weight:800;line-height:1;font-variant-numeric:tabular-nums;text-align:center;margin:10px 0 0}
+.phase{border-radius:22px;padding:18px 20px;margin:14px 0;text-align:center;font-size:clamp(18px,3.6vw,28px);font-weight:750;border:2px solid transparent}
+.ph-grey{background:#1b2630;border-color:#344655}.ph-blue{background:#14304a;border-color:var(--blue)}.ph-amber{background:#3a2c12;border-color:var(--amber)}.ph-green{background:#123826;border-color:var(--green)}.ph-red{background:#41191a;border-color:var(--red)}
+.tbar{position:relative;height:18px;border-radius:9px;background:#1b2630;margin:8px 0 2px;overflow:hidden}
+.tbar .win{position:absolute;top:0;bottom:0;background:#63d7a433;border-left:2px solid var(--green);border-right:2px solid var(--green)}
+.tbar .mark{position:absolute;top:-3px;bottom:-3px;width:4px;border-radius:2px;background:#fff;box-shadow:0 0 8px #fff}
+.tscale{display:flex;justify-content:space-between;font-size:12px;color:var(--muted)}
+.svc-foot{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-top:10px}.svc-foot div{background:#111b24;border:1px solid var(--line);border-radius:12px;padding:10px;text-align:center}.svc-foot b{display:block;font-size:22px}
+.dgrid{flex:1;display:grid;grid-template-columns:minmax(300px,1.1fr) 1fr;gap:16px;align-items:center;margin-top:8px}
+.dial{position:relative;width:100%;max-width:440px;margin:auto;aspect-ratio:1}
+.dial svg{width:100%;height:100%}
+.dial .c{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center}
+.dial .spd{font-size:clamp(64px,13vw,132px);font-weight:800;line-height:1;font-variant-numeric:tabular-nums}
+.dial .u{color:var(--muted);font-size:15px;letter-spacing:.1em;text-transform:uppercase}
+.dial .gear{margin-top:10px;display:flex;gap:10px;align-items:center}
+.dial .gear b{font-size:clamp(34px,6vw,52px);background:#0e1820;border:2px solid var(--blue);color:var(--blue);border-radius:14px;min-width:64px;text-align:center;padding:2px 10px}
+.dial .rpm{font-size:18px;color:var(--muted);font-variant-numeric:tabular-nums}
+.dtiles{display:grid;grid-template-columns:repeat(2,1fr);gap:12px}
+.dt{background:linear-gradient(160deg,#16222c,#0e151c);border:1px solid #2a3a47;border-radius:18px;padding:14px 16px}
+.dt .l{font-size:12px;color:var(--muted);letter-spacing:.1em;text-transform:uppercase}
+.dt .v{font-size:clamp(30px,5vw,46px);font-weight:780;font-variant-numeric:tabular-nums;line-height:1.1;margin-top:4px}
+.dt .v small{font-size:15px;color:var(--muted);font-weight:550;margin-left:4px}
+.dt .s{height:6px;border-radius:3px;background:#1d2a35;margin-top:8px;overflow:hidden}.dt .s i{display:block;height:100%;width:0;background:var(--green);transition:width .4s}
+.dt.warn{border-color:var(--amber)}.dt.warn .v{color:var(--amber)}.dt.bad{border-color:var(--red)}.dt.bad .v{color:var(--red)}
+.dwarn{background:#41191a;border:1px solid var(--red);color:#ffd0ce;border-radius:14px;padding:10px 14px;margin-top:10px;font-weight:700;text-align:center}
+@media(max-width:760px){.dgrid{grid-template-columns:1fr}.svc-foot{grid-template-columns:repeat(2,1fr)}}
 .newtag{display:inline-block;background:var(--amber);color:#2a1d05;font-size:11px;font-weight:800;letter-spacing:.06em;border-radius:6px;padding:2px 7px;margin-left:8px;vertical-align:middle}
 label.small{display:flex;gap:9px;align-items:flex-start;margin:10px 0}
 @media(max-width:600px){.wrap{padding:18px 13px 36px}.connect{align-items:flex-start;flex-direction:column}.btn{width:100%}.badge{display:none}.card{padding:15px}.metrics{grid-template-columns:1fr 1fr;gap:9px}.metric{padding:13px}.mon{grid-template-columns:1fr}}
 </style>
 </head>
 <body><main class="wrap">
-<header class="top"><div><div class="eyebrow">Personal diagnostic prototype · v0.8</div><h1 class="title">CR‑V OBD Workshop</h1><div class="subtitle">Standard engine and emissions data from the 2015 CR‑V 1.6 i‑DTEC. Connect the Vgate iCar Pro BLE, then read live values, fault codes, readiness monitors and a full capability survey of the engine and gearbox ECUs.</div></div><div class="badge">Android · Chrome · BLE</div></header>
+<header class="top"><div><div class="eyebrow">Personal diagnostic prototype · v0.9</div><h1 class="title">CR‑V OBD Workshop</h1><div class="subtitle">Standard engine and emissions data from the 2015 CR‑V 1.6 i‑DTEC. Connect the Vgate iCar Pro BLE, then read live values, fault codes, readiness monitors and a full capability survey of the engine and gearbox ECUs.</div></div><div class="badge">Android · Chrome · BLE</div></header>
 
 <div class="notice"><strong>Scope:</strong> Generic OBD-II services only (01, 02, 03, 06, 07, 09, 0A), addressed to the engine ECU (CAN ID 10) and gearbox ECU (CAN ID 1E). Honda-proprietary data (ABS/VSA, SRS, AWD, body, DPF soot via service 22) is not read. Everything is read-only; code clearing is deliberately not included.</div>
 
@@ -64,6 +93,20 @@ label.small{display:flex;gap:9px;align-items:flex-start;margin:10px 0}
 <div class="metric"><div class="label">Battery at port</div><div class="value"><span id="volt">—</span> <span class="unit">V</span></div><div id="voltNote" class="small">Waiting for connection</div></div>
 </div>
 <div class="row" style="margin-top:14px"><button id="live" class="btn" disabled>Start live readings</button><button id="stop" class="btn hidden">Stop readings</button></div></section>
+
+<section class="card"><div class="diagline"><h2 style="margin:0">Drive dashboard <span class="newtag">NEW</span></h2><button id="openDrive" class="btn primary" disabled>Open drive dashboard</button></div>
+<p class="small">Full-screen, glance-only view for a mounted tablet: speed, gear, RPM, coolant, ATF, boost, battery, load and fuel-rail pressure, with warnings. Keeps the screen awake and records the trip; save it as CSV when you stop. Set up before you move off — no tapping while driving.</p></section>
+
+<section class="card"><h2>ATF service mode <span class="newtag">NEW</span></h2>
+<p class="small">For the 9-speed (ZF 9HP48) fluid change. Fluid: <b>Honda ATF-Type 3.1 (08263-999-01HE)</b> or <b>ZF LifeguardFluid 9 (AA01.500.001)</b> — both listed for the 9HP48 in ZF TE-ML 11. No additives.</p>
+<h3>1 · Validate the ATF reading (once, cold)</h3>
+<p class="small">After the car has stood for at least 6 hours, connect, start the engine and run this within the first minute. Gearbox oil, coolant and intake air should all read close to the outside temperature. If they agree, the ATF value is trustworthy for setting the level.</p>
+<div class="row"><button id="coldCheck" class="btn" disabled>Run cold-start check</button></div>
+<div id="coldOut" class="code-list" style="margin-top:10px"></div>
+<h3>2 · Guided level check</h3>
+<p class="small">Car level on stands or a lift, in <b>P</b>, engine running, helper available. The guide follows Honda's 9-speed procedure: wait for 32&nbsp;°C, blip to 2,000&nbsp;rpm for ~5&nbsp;s, then remove the level plug inside the <b>40–46&nbsp;°C</b> window (ideal 40&nbsp;°C) with the engine running. Above 46&nbsp;°C: refit, switch off, cool, restart. Beeps and vibrates at each stage.</p>
+<div class="row"><button id="svcStart" class="btn primary" disabled>Start level-check guide</button><button id="svcDl" class="btn hidden">Download last service record</button></div>
+</section>
 
 <section class="card"><div class="diagline"><h2 style="margin:0">Gearbox live (Honda data)</h2><div class="row"><button id="gbLive" class="btn" disabled>Start gearbox readings</button><button id="gbStop" class="btn hidden">Stop</button></div></div>
 <p class="small">Decoded from Honda data blocks 22&nbsp;3083 and 22&nbsp;3087 in the gearbox ECU. Gear is worked out from the turbine÷output shaft speeds, which match the ZF 9-speed ratios (4.70, 2.84, 1.91, 1.38, 1.00, 0.81 …) — confirmed on two drives. ATF temperature is a strong candidate: it rose steadily from 46 to 60&nbsp;°C over a 12-minute drive.</p>
@@ -137,10 +180,51 @@ label.small{display:flex;gap:9px;align-items:flex-start;margin:10px 0}
 <section class="card"><h2>Connection log</h2><div id="log" class="log">Ready. Open this page over HTTPS in Chrome on Android and connect to the Vgate.</div></section>
 <div class="foot">Runs entirely in the browser. Web Bluetooth needs Chrome on Android (or desktop Chrome) and a secure (HTTPS) page.</div>
 </main>
+
+<div id="svc" class="overlay hidden">
+ <div class="otop"><span class="live-dot"></span><span class="tt">ATF level check · 9-speed</span><button id="svcExit" class="btn">Finish</button></div>
+ <div class="big-temp"><span id="svT">—</span><span style="font-size:.3em;color:var(--muted)">°C ATF</span></div>
+ <div class="tbar"><div class="win" style="left:50%;width:15%"></div><div id="svMark" class="mark" style="left:0"></div></div>
+ <div class="tscale" style="position:relative;height:16px"><span style="position:absolute;left:0">20</span><span style="position:absolute;left:30%;transform:translateX(-50%)">32</span><span style="position:absolute;left:50%;transform:translateX(-50%)">40</span><span style="position:absolute;left:65%;transform:translateX(-50%)">46</span><span style="position:absolute;right:0">60 °C</span></div>
+ <div id="svPhase" class="phase ph-grey">Waiting for data…</div>
+ <div class="row" style="justify-content:center">
+  <button class="btn" data-ev="Level plug removed">Plug out</button>
+  <button class="btn" data-ev="Just dripping — plug refitted (level OK)">Dripping → refitted</button>
+  <button class="btn" data-ev="Nothing came out — level low, plug refitted">Nothing came out</button>
+  <button class="btn" data-ev="Fluid added via fill plug">Added fluid</button>
+  <button id="svBlip" class="btn">Blip done</button>
+  <button id="svRestart" class="btn">Restart guide</button>
+ </div>
+ <div class="svc-foot"><div>RPM<b id="svR">—</b></div><div>Gear<b id="svG">—</b></div><div>Coolant<b id="svC">—</b></div><div>Elapsed<b id="svE">0:00</b></div></div>
+ <div id="svLog" class="log" style="height:110px;margin-top:10px"></div>
+</div>
+
+<div id="drive" class="overlay hidden">
+ <div class="otop"><span id="dDot" class="live-dot"></span><span class="tt">CR-V · drive</span><span id="dRec" class="small"></span><button id="dSave" class="btn">Save trip CSV</button><button id="dExit" class="btn">Exit</button></div>
+ <div id="dWarn" class="dwarn hidden"></div>
+ <div class="dgrid">
+  <div class="dial">
+   <svg viewBox="0 0 300 300"><defs><linearGradient id="rg" x1="0" x2="1"><stop offset="0" stop-color="#85bdff"/><stop offset=".7" stop-color="#63d7a4"/><stop offset="1" stop-color="#ff7f79"/></linearGradient></defs>
+    <circle cx="150" cy="150" r="128" fill="none" stroke="#1b2834" stroke-width="18" stroke-linecap="round" stroke-dasharray="603 804" transform="rotate(135 150 150)"/>
+    <circle id="dArc" cx="150" cy="150" r="128" fill="none" stroke="#85bdff" stroke-width="18" stroke-linecap="round" stroke-dasharray="0 804" transform="rotate(135 150 150)" style="transition:stroke-dasharray .35s"/>
+   </svg>
+   <div class="c"><div id="dSpd" class="spd">—</div><div class="u">km/h</div>
+    <div class="gear"><b id="dGear">—</b><span id="dRpm" class="rpm">— rpm</span></div></div>
+  </div>
+  <div class="dtiles">
+   <div id="tCool" class="dt"><div class="l">Coolant</div><div class="v"><span>—</span><small>°C</small></div><div class="s"><i></i></div></div>
+   <div id="tAtf" class="dt"><div class="l">Gearbox oil</div><div class="v"><span>—</span><small>°C</small></div><div class="s"><i></i></div></div>
+   <div id="tBoost" class="dt"><div class="l">Boost</div><div class="v"><span>—</span><small>bar</small></div><div class="s"><i></i></div></div>
+   <div id="tVolt" class="dt"><div class="l">Battery</div><div class="v"><span>—</span><small>V</small></div><div class="s"><i></i></div></div>
+   <div id="tLoad" class="dt"><div class="l">Engine load</div><div class="v"><span>—</span><small>%</small></div><div class="s"><i></i></div></div>
+   <div id="tRail" class="dt"><div class="l">Fuel rail</div><div class="v"><span>—</span><small>bar</small></div><div class="s"><i></i></div></div>
+  </div>
+ </div>
+</div>
 <script>
 (() => {
 'use strict';
-const VERSION = '0.8';
+const VERSION = '0.9';
 const $ = id => document.getElementById(id);
 const logEl = $('log');
 
@@ -172,7 +256,7 @@ function setButtons(){
   $('connectAll').classList.toggle('hidden', on);
   $('connectSerial').classList.toggle('hidden', on);
   $('disconnect').classList.toggle('hidden', !on);
-  for (const id of ['live','gbLive','scan','ready','survey','probeId','sweep','watch','csend']) $(id).disabled = !on || busy;
+  for (const id of ['live','gbLive','openDrive','coldCheck','svcStart','scan','ready','survey','probeId','sweep','watch','csend']) $(id).disabled = !on || busy;
 }
 
 /* PARSERS-START */
@@ -318,6 +402,19 @@ function parseGb3087(h){
   const b = (h||'').match(/../g)?.map(x=>parseInt(x,16)) || [];
   if (b.length < 22) return null;
   return {gear:b[20], target:b[21], serial: b.slice(4,20).every(c=>c>=32&&c<127) ? String.fromCharCode(...b.slice(4,20)) : null};
+}
+function gearOf(a){
+  if (!a) return null;
+  if (a.output <= 100) return {gear:null, label:'P/N', state:'stopped'};
+  const r = a.turbine / a.output, i = ZF9.reduce((b,x,k) => Math.abs(x-r) < Math.abs(ZF9[b]-r) ? k : b, 0);
+  return Math.abs(ZF9[i]-r) < 0.06 ? {gear:i+1, label:String(i+1), state:'engaged', ratio:r} : {gear:null, label:'…', state:'shifting', ratio:r};
+}
+// Level-check phase per Honda 9-speed procedure: 32 °C, blip, then 40–46 °C window.
+function svcPhaseOf(t, blipDone){
+  if (t == null) return 'nodata';
+  if (t > 46) return 'hot';
+  if (!blipDone) return t < 32 ? 'warm' : 'blip';
+  return t < 40 ? 'heat' : 'window';
 }
 /* PARSERS-END */
 
@@ -829,6 +926,163 @@ async function gbStart(){
   }
 }
 
+/* ---------- Shared helpers for modes ---------- */
+async function pid1(pid, ecu='10', timeout=2000){
+  let raw=''; try { raw = await command('01'+pid, timeout); } catch(e){ return null; }
+  const prev = currentEcu; currentEcu = ecu; const p = payload(raw, '41'+pid); currentEcu = prev;
+  return p ? p.match(/../g).map(x=>parseInt(x,16)) : null;
+}
+async function read3083(){ try { return parseGb3083(positives(await command('223083', 2500),'22','3083')['1E']); } catch(e){ return null; } }
+let wakeLock=null, actx=null;
+async function keepAwake(on){ try { if (on && 'wakeLock' in navigator) wakeLock = await navigator.wakeLock.request('screen'); else if (!on && wakeLock){ await wakeLock.release(); wakeLock=null; } } catch(e){} }
+function audioInit(){ try { actx ||= new (window.AudioContext||window.webkitAudioContext)(); actx.resume?.(); } catch(e){} }
+function beep(freq=880, ms=180, times=1){
+  try { if (actx) for (let i=0;i<times;i++){ const o=actx.createOscillator(), g=actx.createGain(), t=actx.currentTime+i*(ms/1000+0.1);
+    o.frequency.value=freq; o.connect(g); g.connect(actx.destination); g.gain.setValueAtTime(0.3,t); g.gain.exponentialRampToValueAtTime(0.001,t+ms/1000); o.start(t); o.stop(t+ms/1000+0.02); } } catch(e){}
+  try { navigator.vibrate?.(times>1 ? Array(times*2-1).fill(0).map((_,k)=>k%2?120:220) : 250); } catch(e){}
+}
+const fmtTime = ms => { const s=Math.floor(ms/1000); return `${Math.floor(s/60)}:${String(s%60).padStart(2,'0')}`; };
+function download(name, text, type='application/json'){
+  const url = URL.createObjectURL(new Blob([text], {type})), a = document.createElement('a');
+  a.href=url; a.download=name; a.click(); setTimeout(() => URL.revokeObjectURL(url), 2000);
+}
+const stamp = () => new Date().toISOString().replace(/:/g,'-').slice(0,19);
+
+/* ---------- ATF service mode ---------- */
+let svcRec=null, svcRunning=false;
+function loadValidation(){ try { return JSON.parse(localStorage.getItem('crv-atf-validation')||'null'); } catch(e){ return null; } }
+function showValidation(v){
+  if (!v){ $('coldOut').innerHTML=''; return; }
+  const cls = v.pass ? 'ok' : 'warn';
+  $('coldOut').innerHTML = `<div class="code"><b>${new Date(v.at).toLocaleString()}</b><br>ATF ${v.atf} °C · Coolant ${v.coolant} °C · Intake air ${v.iat} °C<br><span class="${cls}">${v.pass ? 'Readings agree — ATF value validated for the level check.' : 'Readings disagree by more than expected. Either the car was not fully cold, or the ATF byte is not what we think — use an IR thermometer on the sump as a cross-check.'}</span></div>`;
+}
+async function coldCheck(){
+  await withBusy(async () => {
+    $('coldOut').innerHTML = '<div class="empty">Reading…</div>';
+    const c = await pid1('05'), i = await pid1('0F'), a = await read3083();
+    if (!c || !i || !a){ $('coldOut').innerHTML = '<div class="empty">Could not read all three values — is the engine running and the gearbox ECU answering?</div>'; return; }
+    const v = {at:new Date().toISOString(), atf:a.atf, coolant:c[0]-40, iat:i[0]-40};
+    v.pass = Math.abs(v.atf - v.coolant) <= 4 && Math.abs(v.atf - v.iat) <= 6;
+    try { localStorage.setItem('crv-atf-validation', JSON.stringify(v)); } catch(e){}
+    showValidation(v); log(`ATF cold check: ATF ${v.atf}, coolant ${v.coolant}, IAT ${v.iat} → ${v.pass?'PASS':'CHECK'}`);
+  });
+}
+function svcLog(text){
+  const el = $('svLog'), t = svcRec ? fmtTime(Date.now()-svcRec.t0) : '';
+  el.textContent += (el.textContent?'\n':'') + `[${t}] ${text}`; el.scrollTop = el.scrollHeight;
+}
+function svcEvent(text){
+  if (!svcRec) return;
+  const last = svcRec.samples[svcRec.samples.length-1];
+  svcRec.events.push({t:new Date().toISOString(), atf:last?.atf ?? null, event:text});
+  svcLog(`${text}${last?` @ ${last.atf} °C`:''}`);
+}
+const PHASES = {
+  nodata:['ph-grey','Waiting for gearbox data…'],
+  warm:['ph-grey','Engine running in P, car level. Waiting for ATF to reach 32 °C.'],
+  blip:['ph-blue','Raise engine to 2,000 rpm for about 5 seconds, then release.'],
+  heat:['ph-amber','Warming to 40 °C — get ready at the level plug.'],
+  window:['ph-green','REMOVE LEVEL PLUG NOW — keep engine running. Refit when it just drips.'],
+  hot:['ph-red','Above 46 °C — refit plug, switch engine off, let it cool, then Restart guide.']
+};
+async function svcStart(){
+  if (busy) return;
+  audioInit(); stopLive(); busy=true; svcRunning=true; setButtons();
+  svcRec = {tool:`CR-V OBD Workshop v${VERSION}`, startedAt:new Date().toISOString(), t0:Date.now(), validation:loadValidation(), blipDone:false, samples:[], events:[]};
+  $('svLog').textContent=''; $('svc').classList.remove('hidden'); keepAwake(true);
+  svcLog('Guide started'); if (!svcRec.validation?.pass) svcLog('Note: ATF reading not yet validated by a cold-start check');
+  let phase=null, blipSince=null;
+  try {
+    while (svcRunning && connected()){
+      const a = await read3083(), r = await pid1('0C'), c = await pid1('05');
+      const rpm = r ? Math.round((r[0]*256+r[1])/4) : null, t = a ? a.atf : null;
+      if (rpm != null) $('svR').textContent = rpm;
+      if (c) $('svC').textContent = (c[0]-40)+'°';
+      const g = gearOf(a); if (g) $('svG').textContent = g.label;
+      $('svE').textContent = fmtTime(Date.now()-svcRec.t0);
+      if (t != null){
+        $('svT').textContent = t;
+        $('svMark').style.left = Math.max(0, Math.min(100, (t-20)*2.5)) + '%';
+        svcRec.samples.push({t:new Date().toISOString(), atf:t, rpm, coolant:c?c[0]-40:null});
+      }
+      if (svcPhaseOf(t, svcRec.blipDone) === 'blip' && rpm != null){
+        if (rpm >= 1800){ blipSince ??= Date.now(); if (Date.now()-blipSince >= 4000){ svcRec.blipDone = true; svcEvent('Blip to 2,000 rpm detected'); } }
+        else blipSince = null;
+      }
+      const ph = svcPhaseOf(t, svcRec.blipDone);
+      if (ph !== phase){
+        phase = ph; const [cls, msg] = PHASES[ph];
+        $('svPhase').className = 'phase ' + cls; $('svPhase').textContent = msg;
+        if (ph === 'blip') beep(660, 200, 1);
+        if (ph === 'window') beep(1046, 220, 2);
+        if (ph === 'hot') beep(330, 350, 3);
+        if (ph !== 'nodata') svcLog(`Stage: ${msg}`);
+      }
+      await delay(500);
+    }
+  } finally {
+    svcRunning=false; busy=false; setButtons(); keepAwake(false);
+    $('svc').classList.add('hidden');
+    if (svcRec){ svcRec.finishedAt = new Date().toISOString(); $('svcDl').classList.remove('hidden'); log(`ATF service guide finished · ${svcRec.samples.length} samples, ${svcRec.events.length} events`); }
+  }
+}
+
+/* ---------- Drive dashboard ---------- */
+let driving=false, trip=[];
+function tile(id, value, text, frac, level){
+  const el = $(id); el.querySelector('.v span').textContent = text;
+  el.querySelector('.s i').style.width = Math.max(0, Math.min(100, frac*100)) + '%';
+  el.classList.toggle('warn', level==='warn'); el.classList.toggle('bad', level==='bad');
+}
+async function driveStart(){
+  if (busy) return;
+  stopLive(); busy=true; driving=true; setButtons(); trip=[];
+  $('drive').classList.remove('hidden'); keepAwake(true);
+  try { await document.documentElement.requestFullscreen?.(); await screen.orientation?.lock?.('landscape'); } catch(e){}
+  let n=0, baro=null, load=null, rail=null, mil=false; const t0=Date.now();
+  try {
+    while (driving && connected()){
+      const a = await read3083(), r = await pid1('0C'), c = await pid1('05'), m = await pid1('0B');
+      if (n % 3 === 0){ const l = await pid1('04'); if (l) load = l[0]*100/255; const fr = await pid1('23'); if (fr) rail = (fr[0]*256+fr[1])*10/100; }
+      if (n % 15 === 0){ const s = await pid1('01'); if (s) mil = !!(s[0] & 128); if (baro == null){ const b = await pid1('33','1E'); if (b) baro = b[0]; } }
+      const rpm = r ? Math.round((r[0]*256+r[1])/4) : null, cool = c ? c[0]-40 : null, map = m ? m[0] : null;
+      const boost = map != null ? (map - (baro ?? 101))/100 : null, g = gearOf(a);
+      $('dSpd').textContent = a ? a.speed : '—';
+      $('dGear').textContent = g ? (g.label === 'P/N' ? 'P/N' : g.label) : '—';
+      $('dRpm').textContent = rpm != null ? `${rpm} rpm` : '— rpm';
+      $('dArc').setAttribute('stroke-dasharray', `${603*Math.min(1,(rpm||0)/5000)} 804`);
+      $('dArc').setAttribute('stroke', rpm>=4000 ? '#ff7f79' : rpm>=2500 ? '#63d7a4' : '#85bdff');
+      tile('tCool', cool, cool ?? '—', cool!=null?(cool-40)/80:0, cool>=108?'bad':cool>=102?'warn':null);
+      tile('tAtf', a?.atf, a ? a.atf : '—', a?(a.atf-20)/100:0, a&&a.atf>=115?'bad':a&&a.atf>=100?'warn':null);
+      tile('tBoost', boost, boost!=null ? boost.toFixed(2) : '—', boost!=null?boost/1.6:0, null);
+      const volts = a ? a.volts : null;
+      tile('tVolt', volts, volts!=null ? volts.toFixed(1) : '—', volts!=null?(volts-11)/4:0, volts!=null && rpm>500 && volts<12.8 ? 'warn' : volts!=null && volts>15.0 ? 'bad' : null);
+      tile('tLoad', load, load!=null ? Math.round(load) : '—', (load||0)/100, null);
+      tile('tRail', rail, rail!=null ? Math.round(rail) : '—', (rail||0)/1800, null);
+      const warns = [];
+      if (mil) warns.push('Check-engine light ON — run a code scan when parked');
+      if (cool >= 108) warns.push(`Coolant ${cool} °C — pull over safely`);
+      if (a && a.atf >= 115) warns.push(`Gearbox oil ${a.atf} °C — ease off`);
+      if (volts != null && rpm > 500 && volts < 12.8) warns.push(`Battery ${volts.toFixed(1)} V while running — charging low`);
+      $('dWarn').classList.toggle('hidden', !warns.length); $('dWarn').textContent = warns.join(' · ');
+      trip.push({t:new Date().toISOString(), speed:a?.speed ?? '', gear:g?.gear ?? '', rpm:rpm ?? '', coolant:cool ?? '', atf:a?.atf ?? '', boost_bar:boost!=null?boost.toFixed(2):'', volts:volts ?? '', load:load!=null?Math.round(load):'', rail_bar:rail!=null?Math.round(rail):'', turbine:a?.turbine ?? '', output:a?.output ?? ''});
+      if (trip.length > 20000) trip.shift();
+      $('dRec').textContent = `● REC ${fmtTime(Date.now()-t0)} · ${trip.length} rows`;
+      n++;
+      await delay(150);
+    }
+  } finally {
+    driving=false; busy=false; setButtons(); keepAwake(false);
+    try { if (document.fullscreenElement) await document.exitFullscreen(); } catch(e){}
+    $('drive').classList.add('hidden'); log(`Drive dashboard closed · ${trip.length} rows recorded`);
+  }
+}
+function saveTrip(){
+  if (!trip.length) return;
+  const cols = Object.keys(trip[0]);
+  download(`crv-trip-${stamp()}.csv`, [cols.join(','), ...trip.map(r => cols.map(k => r[k]).join(','))].join('\n'), 'text/csv');
+}
+
 /* ---------- Wiring ---------- */
 $('connect').addEventListener('click', () => connect(false));
 $('connectAll').addEventListener('click', () => connect(true));
@@ -843,6 +1097,18 @@ $('download').addEventListener('click', downloadSurvey);
 $('probeId').addEventListener('click', probeIdentity);
 $('gbLive').addEventListener('click', gbStart);
 $('gbStop').addEventListener('click', () => { gbReading = false; });
+$('coldCheck').addEventListener('click', coldCheck);
+$('svcStart').addEventListener('click', svcStart);
+$('svcExit').addEventListener('click', () => { svcRunning = false; });
+$('svBlip').addEventListener('click', () => { if (svcRec && !svcRec.blipDone){ svcRec.blipDone = true; svcEvent('Blip confirmed manually'); } });
+$('svRestart').addEventListener('click', () => { if (svcRec){ svcRec.blipDone = false; svcEvent('Guide restarted'); } });
+document.querySelectorAll('#svc [data-ev]').forEach(b => b.addEventListener('click', () => svcEvent(b.dataset.ev)));
+$('svcDl').addEventListener('click', () => svcRec && download(`crv-atf-service-${stamp()}.json`, JSON.stringify(svcRec, null, 2)));
+$('openDrive').addEventListener('click', driveStart);
+$('dExit').addEventListener('click', () => { driving = false; });
+$('dSave').addEventListener('click', saveTrip);
+document.addEventListener('visibilitychange', () => { if (!document.hidden && (driving || svcRunning)) keepAwake(true); });
+showValidation(loadValidation());
 $('sweep').addEventListener('click', runSweep);
 $('sweepStop').addEventListener('click', () => { sweepAbort = true; });
 $('watch').addEventListener('click', runWatch);
