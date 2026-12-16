@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#101923">
-<title>CR‑V OBD Workshop v0.7</title>
+<title>CR‑V OBD Workshop v0.8</title>
 <style>
 :root{color-scheme:dark;--bg:#101923;--panel:#192532;--panel2:#202f3d;--line:#344655;--text:#edf4f7;--muted:#a9bac5;--green:#63d7a4;--amber:#f2bd61;--red:#ff7f79;--blue:#85bdff}
 *{box-sizing:border-box}
@@ -51,7 +51,7 @@ label.small{display:flex;gap:9px;align-items:flex-start;margin:10px 0}
 </style>
 </head>
 <body><main class="wrap">
-<header class="top"><div><div class="eyebrow">Personal diagnostic prototype · v0.7</div><h1 class="title">CR‑V OBD Workshop</h1><div class="subtitle">Standard engine and emissions data from the 2015 CR‑V 1.6 i‑DTEC. Connect the Vgate iCar Pro BLE, then read live values, fault codes, readiness monitors and a full capability survey of the engine and gearbox ECUs.</div></div><div class="badge">Android · Chrome · BLE</div></header>
+<header class="top"><div><div class="eyebrow">Personal diagnostic prototype · v0.8</div><h1 class="title">CR‑V OBD Workshop</h1><div class="subtitle">Standard engine and emissions data from the 2015 CR‑V 1.6 i‑DTEC. Connect the Vgate iCar Pro BLE, then read live values, fault codes, readiness monitors and a full capability survey of the engine and gearbox ECUs.</div></div><div class="badge">Android · Chrome · BLE</div></header>
 
 <div class="notice"><strong>Scope:</strong> Generic OBD-II services only (01, 02, 03, 06, 07, 09, 0A), addressed to the engine ECU (CAN ID 10) and gearbox ECU (CAN ID 1E). Honda-proprietary data (ABS/VSA, SRS, AWD, body, DPF soot via service 22) is not read. Everything is read-only; code clearing is deliberately not included.</div>
 
@@ -66,7 +66,7 @@ label.small{display:flex;gap:9px;align-items:flex-start;margin:10px 0}
 <div class="row" style="margin-top:14px"><button id="live" class="btn" disabled>Start live readings</button><button id="stop" class="btn hidden">Stop readings</button></div></section>
 
 <section class="card"><div class="diagline"><h2 style="margin:0">Gearbox live (Honda data)</h2><div class="row"><button id="gbLive" class="btn" disabled>Start gearbox readings</button><button id="gbStop" class="btn hidden">Stop</button></div></div>
-<p class="small">Decoded from Honda data blocks 22&nbsp;3083 and 22&nbsp;3087 in the gearbox ECU. Gear and shaft speeds are confirmed: turbine÷output matches the ZF 9-speed ratios (4.70, 2.84, 1.91, 1.38, 1.00 …). ATF temperature is a strong candidate (rises slowly behind coolant); confirm it on a longer drive.</p>
+<p class="small">Decoded from Honda data blocks 22&nbsp;3083 and 22&nbsp;3087 in the gearbox ECU. Gear is worked out from the turbine÷output shaft speeds, which match the ZF 9-speed ratios (4.70, 2.84, 1.91, 1.38, 1.00, 0.81 …) — confirmed on two drives. ATF temperature is a strong candidate: it rose steadily from 46 to 60&nbsp;°C over a 12-minute drive.</p>
 <div class="metrics">
 <div class="metric"><div class="label">Gear</div><div class="value"><span id="gbGear">—</span></div><div id="gbGearNote" class="small">Waiting</div></div>
 <div class="metric"><div class="label">ATF temperature</div><div class="value"><span id="gbAtf">—</span> <span class="unit">°C</span></div><div id="gbAtfNote" class="small">Candidate value</div></div>
@@ -98,15 +98,15 @@ label.small{display:flex;gap:9px;align-items:flex-start;margin:10px 0}
 <p class="small">Asks each module for its standard UDS identity records (part number, software version, serial, VIN). If the gearbox answers, Honda-specific data can be reached with this adapter.</p>
 <div class="row"><button id="probeId" class="btn" disabled>Run identification probe</button></div>
 <div id="probeOut" class="code-list" style="margin-top:10px"></div>
-<h3>2 · Sweep <span class="newtag">NEW RANGES</span></h3>
-<p class="small"><b>Next to run:</b> the ★ NEW ranges at the top of the list. 3100–3FFF covers the rest of the area where Honda keeps live data (the engine block 300D and gearbox blocks 3080–309F were found there). Engine running. Download the discovery log afterwards.</p>
+<h3>2 · Sweep</h3>
+<p class="small"><b>Status:</b> all likely ranges are now swept. Over broadcast read requests this car exposes engine block 300D and gearbox blocks 3080–309F only.</p>
 <p class="small">Tries every ID in a range and keeps those that return data. About 5–10 IDs per second, so a 256-ID block takes 30–60 seconds. Ignition on; engine running is better for live values.</p>
 <div class="row">
 <select id="swRange" class="btn">
-<optgroup label="★ NEW in v0.7 — run these next">
-<option value="22:3100:3FFF" selected>★ NEW · 22 · 3100–3FFF (rest of Honda data area, ~10 min)</option>
-<option value="21:00:FF">★ NEW · 21 · 00–FF (older Honda request style, ~30 s)</option>
-<option value="22:3000:30FF">★ NEW · 22 · 3000–30FF (re-check engine + gearbox blocks)</option>
+<optgroup label="Swept 16 Dec 2026 (evening) — nothing new found">
+<option value="22:3100:3FFF" selected>✓ 22 · 3100–3FFF (nothing new)</option>
+<option value="21:00:FF">✓ 21 · 00–FF (not supported)</option>
+<option value="22:3000:30FF">✓ 22 · 3000–30FF (300D, 3080–309F)</option>
 </optgroup>
 <optgroup label="Already swept 16 Dec 2026">
 <option value="22:F180:F19F">✓ 22 · F180–F19F (identification — found F181, F190)</option>
@@ -140,7 +140,7 @@ label.small{display:flex;gap:9px;align-items:flex-start;margin:10px 0}
 <script>
 (() => {
 'use strict';
-const VERSION = '0.7';
+const VERSION = '0.8';
 const $ = id => document.getElementById(id);
 const logEl = $('log');
 
@@ -799,10 +799,16 @@ async function gbStart(){
       let a=null, g=null;
       try { a = parseGb3083(positives(await command('223083', 2500),'22','3083')['1E']); } catch(e){}
       try { g = parseGb3087(positives(await command('223087', 2500),'22','3087')['1E']); } catch(e){}
-      if (g){
-        $('gbGear').textContent = g.gear === 0 ? 'P/N' : String(g.gear);
-        $('gbGearNote').innerHTML = g.target !== g.gear ? `<span class="warn">Shifting to ${g.target === 0 ? 'P/N' : g.target}</span>` : 'Engaged';
+      // Gear is derived from the measured turbine/output ratio (validated against ZF 9HP ratios on two drives).
+      // Block 3087 bytes 20-21 tracked gear on one drive but stayed at 02 F8 on another, so it is shown only as a raw status code.
+      if (a){
+        if (a.output > 100){
+          const r = a.turbine / a.output, i = ZF9.reduce((b,x,k) => Math.abs(x-r) < Math.abs(ZF9[b]-r) ? k : b, 0);
+          if (Math.abs(ZF9[i]-r) < 0.06){ $('gbGear').textContent = String(i+1); $('gbGearNote').innerHTML = '<span class="ok">Engaged (from shaft speeds)</span>'; }
+          else { $('gbGear').textContent = '…'; $('gbGearNote').innerHTML = '<span class="warn">Shifting</span>'; }
+        } else { $('gbGear').textContent = '—'; $('gbGearNote').textContent = 'Stationary / P / N'; }
       }
+      if (g) $('gbGearNote').innerHTML += ` <span class="na">· status ${g.gear.toString(16).toUpperCase().padStart(2,'0')} ${g.target.toString(16).toUpperCase().padStart(2,'0')}</span>`;
       if (a){
         $('gbAtf').textContent = a.atf;
         $('gbAtfNote').innerHTML = a.atf < 40 ? 'Cold' : a.atf <= 95 ? '<span class="ok">Normal range</span>' : a.atf <= 110 ? '<span class="warn">Warm — heavy use</span>' : '<span class="bad">Hot</span>';
