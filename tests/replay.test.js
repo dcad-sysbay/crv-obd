@@ -129,14 +129,24 @@ t('replays/index.json lists every replay file, and only existing ones', () => {
 });
 
 /* ---------- Headless end-to-end: the real app against the CR-V demo replay ---------- */
-function appSandbox(){
+// Stub DOM: enough of an element for the app (text, classes, attributes, child elements found by selector).
+// With {clock}, the app's Date is replaced by a controlled clock, so timestamps and replay steps are exact.
+function appSandbox({ clock = null, timeScale = 1 } = {}){
   const els = {}, listeners = {};
-  const el = id => ({ id, textContent: '', innerHTML: '', className: '', value: '', disabled: false, scrollTop: 0, scrollHeight: 0,
-    style: {}, dataset: {}, classList: { add(){}, remove(){}, toggle(){}, contains: () => false },
-    addEventListener: (ev, fn) => { (listeners[id + ':' + ev] ||= []).push(fn); } });
+  const el = id => {
+    const cls = new Set(), attrs = {}, kids = {};
+    return { id, textContent: '', innerHTML: '', className: '', value: '', disabled: false, scrollTop: 0, scrollHeight: 0,
+      style: {}, dataset: {}, click(){},
+      classList: { add: (...c) => c.forEach(x => cls.add(x)), remove: (...c) => c.forEach(x => cls.delete(x)),
+        toggle: (c, f) => { const on = f === undefined ? !cls.has(c) : !!f; on ? cls.add(c) : cls.delete(c); return on; },
+        contains: c => cls.has(c) },
+      setAttribute: (k, v) => { attrs[k] = String(v); }, getAttribute: k => attrs[k] ?? null,
+      querySelector: sel => (kids[sel] ||= el(id + ' ' + sel)),
+      addEventListener: (ev, fn) => { (listeners[id + ':' + ev] ||= []).push(fn); } };
+  };
   const store = {};
-  const ctx = vm.createContext({
-    console, setTimeout, clearTimeout, setInterval, clearInterval, TextEncoder, TextDecoder, URLSearchParams,
+  const globals = {
+    console, setTimeout: (f, ms = 0, ...a) => setTimeout(f, ms / timeScale, ...a), clearTimeout, setInterval, clearInterval, TextEncoder, TextDecoder, URLSearchParams,
     document: { getElementById: id => (els[id] ||= el(id)), querySelectorAll: () => [], addEventListener(){}, hidden: false,
       createElement: () => el('_'), documentElement: el('_') },
     navigator: {}, location: { search: '' }, window: {},
@@ -146,7 +156,15 @@ function appSandbox(){
       if (!f.startsWith(root + path.sep) || !fs.existsSync(f)) return { ok: false, status: 404 };
       return { ok: true, status: 200, json: async () => JSON.parse(fs.readFileSync(f, 'utf8')) };
     },
-  });
+  };
+  if (clock){
+    class ClockDate extends Date {
+      constructor(...a){ if (a.length) super(...a); else super(clock()); }
+      static now(){ return clock(); }
+    }
+    globals.Date = ClockDate;
+  }
+  const ctx = vm.createContext(globals);
   const files = ['core/parsers.js', 'core/safety.js', 'core/replay.js', 'core/transport.js', 'core/profiles.js',
     ...fs.readdirSync(path.join(root, 'profiles')).sort().map(f => 'profiles/' + f), 'core/app.js'];
   for (const f of files) vm.runInContext(src(f), ctx, { filename: f });
@@ -209,6 +227,57 @@ t('headless: replay buttons come from replays/index.json', async () => {
   const html = s.els.replayList.innerHTML;
   for (const x of JSON.parse(src('replays/index.json')).replays)
     assert.ok(html.includes(`data-replay="${x.file}"`) && html.includes(`Replay ${x.label}`), `button for ${x.file}`);
+});
+
+/* ---------- Drive dashboard and trip CSV against the CR-V replay ---------- */
+// recordDrive() runs the real drive dashboard headless on the CR-V replay with a controlled clock (each request
+// written moves time on 100 ms), stops after `rows` dashboard updates, then taps "Save trip CSV". It returns every
+// request sent, a snapshot of the dashboard after each update, and the files that would be downloaded.
+// tests/fixtures/crv-drive-v0.13.json holds the same recording made with v0.13 (before the dashboard moved into
+// the profiles); the CR-V must reproduce it exactly. To re-record (only for a deliberate change to the CR-V output):
+//   WRITE_DRIVE_GOLDEN=1 node tests/replay.test.js
+const DRIVE_EPOCH = Date.UTC(2026, 11, 17, 12, 0, 0);
+const GOLDEN = path.join(__dirname, 'fixtures', 'crv-drive-v0.13.json');
+async function recordDrive({ profile = null, fast = false, rows = 60, tiles = [] } = {}){
+  let now = DRIVE_EPOCH;
+  const s = appSandbox({ clock: () => now, timeScale: 20 });
+  s.ctx.__rep = readReplay(CRV);
+  s.ctx.__tick = () => { now += 100; };
+  await s.run(`connectReplay(__rep, 'crv-2015-diesel.json')`);
+  if (profile) s.run(`applyProfile(profileById(${JSON.stringify(profile)}))`);
+  s.run(`{ const w = transport.write; transport.write = b => { __writes.push(new TextDecoder().decode(b).trim()); __tick(); return w(b); }; }`);
+  const $ = id => s.ctx.document.getElementById(id);
+  const snaps = [];
+  const snap = () => [$('dSpd').textContent, $('dGear').textContent, $('dRpm').textContent,
+    $('dArc').getAttribute('stroke-dasharray'), $('dArc').getAttribute('stroke'),
+    $('dWarn').classList.contains('hidden') ? '' : $('dWarn').textContent,
+    ...tiles.map(id => { const t = $(id); return [t.querySelector('.v span').textContent, t.querySelector('.s i').style.width,
+      t.classList.contains('bad') ? 'bad' : t.classList.contains('warn') ? 'warn' : ''].join(' '); })].join(' | ');
+  Object.defineProperty($('dRec'), 'textContent', { get: () => '', set(){ snaps.push(snap()); if (snaps.length >= rows) s.run('driving = false'); } });
+  if (fast) s.run('fastMode = true');
+  s.writes.length = 0;
+  await s.run('driveStart()');
+  const writes = s.writes.slice();
+  s.ctx.__files = [];
+  s.run('download = (name, text) => __files.push({ name, text })');
+  s.run('saveTrip()');
+  await new Promise(r => setTimeout(r, 120));          // the shifts CSV follows 800 ms (scaled) after the trip CSV
+  return { s, writes, snaps, files: s.ctx.__files.map(f => ({ name: f.name, text: f.text })),
+    missing: [...s.run('transport.replay.missing()')], title: $('dTitle').textContent };
+}
+const CRV_TILES = ['tCool', 'tAtf', 'tBoost', 'tVolt', 'tLoad', 'tRail'];
+const tileMarkup = html => html.replace(/>\s+</g, '><').trim();
+
+if (process.env.WRITE_DRIVE_GOLDEN) t('write the CR-V drive recording', async () => {
+  const html = src('index.html'), m = html.match(/<div class="dtiles"[^>]*>([\s\S]*?)\n  <\/div>/);
+  const out = { about: 'CR-V drive dashboard and trip/shift CSV recorded headless on replays/crv-2015-diesel.json. ' +
+    'The CR-V profile must reproduce this exactly (tests/replay.test.js).', tilesHtml: tileMarkup(m ? m[1] : '') };
+  for (const [k, o] of [['normal', { rows: 120 }], ['fast', { rows: 600, fast: true }]]){
+    const r = await recordDrive({ ...o, tiles: CRV_TILES });
+    out[k] = { writes: r.writes.join(' '), snaps: r.snaps, files: r.files };
+  }
+  fs.mkdirSync(path.dirname(GOLDEN), { recursive: true });
+  fs.writeFileSync(GOLDEN, JSON.stringify(out, null, 1) + '\n');
 });
 
 (async () => {
