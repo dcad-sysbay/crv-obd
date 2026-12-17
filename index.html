@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#101923">
-<title>OBD Workshop v0.12</title>
+<title>OBD Workshop v0.13</title>
 <style>
 :root{color-scheme:dark;--bg:#101923;--panel:#192532;--panel2:#202f3d;--line:#344655;--text:#edf4f7;--muted:#a9bac5;--green:#63d7a4;--amber:#f2bd61;--red:#ff7f79;--blue:#85bdff}
 *{box-sizing:border-box}
@@ -81,14 +81,14 @@ label.small{display:flex;gap:9px;align-items:flex-start;margin:10px 0}
 </style>
 </head>
 <body><main class="wrap">
-<header class="top"><div><div class="eyebrow">Personal diagnostic prototype · v0.12</div><h1 class="title">OBD Workshop</h1><div class="subtitle">Read-only diagnostics for my cars. Standard OBD data works on any car; each vehicle profile adds that car's own decoded data and tools. Current car: <b id="carName">—</b></div></div><div class="badge">Android · Chrome · BLE</div></header>
+<header class="top"><div><div class="eyebrow">Personal diagnostic prototype · v0.13</div><h1 class="title">OBD Workshop</h1><div class="subtitle">Read-only diagnostics for my cars. Standard OBD data works on any car; each vehicle profile adds that car's own decoded data and tools. Current car: <b id="carName">—</b></div></div><div class="badge">Android · Chrome · BLE</div></header>
 
 <div class="notice"><strong>Scope:</strong> Read-only. Standard OBD-II services (01, 02, 03, 06, 07, 09, 0A) plus manufacturer read requests (21, 22) only. Nothing is written, no diagnostic sessions are opened, no tests are run and code clearing is deliberately not included.</div>
 
 <section class="card"><div class="connect"><div class="state"><span id="dot" class="dot"></span><div><strong id="status">Not connected</strong><div id="deviceName" class="small">Vgate iCar Pro / OBDLink</div></div></div><div class="row"><button id="connect" class="btn">Connect via BLE</button><button id="connectSerial" class="btn primary">Connect via paired Bluetooth</button><button id="connectAll" class="btn">BLE: show all devices</button><button id="disconnect" class="btn hidden">Disconnect</button></div></div>
 <div class="row" style="margin-top:10px;align-items:center"><label class="small" for="profileSel">Vehicle profile</label><select id="profileSel" class="btn" style="flex:1;min-width:220px"></select></div>
 <div id="addrMode" class="small" style="margin-top:10px"></div><div class="small" style="margin-top:6px"><b>Vgate iCar Pro:</b> pair <b>CBT.</b> in the tablet's Bluetooth settings (PIN 1234 or 0000), close Car Scanner, then tap <b>Connect via paired Bluetooth</b>. The adapter only talks to one app at a time.</div>
-<div id="replayBox" class="small" style="margin-top:10px;border-top:1px solid var(--line);padding-top:10px"><b class="replaytag">Replay (no car needed):</b> plays back a recorded session so changes can be tried safely. <div class="row" style="margin-top:6px"><button id="replayDemo" class="btn">Replay CR-V demo drive</button><label class="btn">Replay a saved session…<input id="replayFile" type="file" accept=".json,application/json" class="hidden"></label></div></div></section>
+<div id="replayBox" class="small" style="margin-top:10px;border-top:1px solid var(--line);padding-top:10px"><b class="replaytag">Replay (no car needed):</b> plays back a recorded session so changes can be tried safely. <div class="row" style="margin-top:6px"><span id="replayList" style="display:contents"></span><label class="btn">Replay a saved session…<input id="replayFile" type="file" accept=".json,application/json" class="hidden"></label></div></div></section>
 
 <section class="card"><h2>Live engine data</h2>
 <div class="metrics">
@@ -175,6 +175,7 @@ label.small{display:flex;gap:9px;align-items:flex-start;margin:10px 0}
 <div id="profileOverlays"></div>
 <script src="core/parsers.js"></script>
 <script src="core/safety.js"></script>
+<script src="core/replay.js"></script>
 <script src="core/transport.js"></script>
 <script src="core/profiles.js"></script>
 <script src="profiles/generic.js"></script>

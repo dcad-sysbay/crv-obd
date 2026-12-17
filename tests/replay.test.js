@@ -1,0 +1,217 @@
+// Run with: node tests/replay.test.js
+// Replays drive the tests: the pure responder (core/replay.js) with a controlled clock, a headless end-to-end run of
+// the real app (initElm, fault codes, readiness) against the CR-V demo replay, and a privacy check on every replay file.
+// No browser, adapter or car needed.
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+const assert = require('assert');
+
+const root = path.join(__dirname, '..');
+const src = f => fs.readFileSync(path.join(root, f), 'utf8');
+const REPLAY_DIR = path.join(root, 'replays');
+const replayFiles = fs.readdirSync(REPLAY_DIR).filter(f => f.endsWith('.json') && f !== 'index.json').sort();
+const readReplay = f => JSON.parse(fs.readFileSync(path.join(REPLAY_DIR, f), 'utf8'));
+const CRV = 'crv-2015-diesel.json';
+
+let n = 0;
+const pending = [];
+const t = (name, fn) => pending.push([name, fn]);
+
+/* ---------- Pure parts: parsers, allowlist, responder, profiles ---------- */
+const pure = vm.createContext({ console });
+for (const f of ['core/parsers.js', 'core/safety.js', 'core/replay.js', 'core/profiles.js',
+  ...fs.readdirSync(path.join(root, 'profiles')).sort().map(f => 'profiles/' + f)])
+  vm.runInContext(src(f), pure, { filename: f });
+const P = vm.runInContext(`({ demux, frames, positives, vinOf, makeReplayResponder, DROP_FROM_SESSION, isAllowedRequest,
+  INIT_AT, honda: profileById('honda-crv-2015-diesel').parsers })`, pure);
+
+t('responder cycles replies in order and reports each missing request once', () => {
+  const seen = [];
+  const r = P.makeReplayResponder({ responses: { '0105': ['A', 'B'], '03': ['C'] } }, { onMissing: c => seen.push(c) });
+  assert.deepStrictEqual(['0105', '0105', '0105', '03', '03'].map(r), ['A', 'B', 'A', 'C', 'C']);
+  assert.strictEqual(r('22F190'), 'NO DATA');
+  assert.strictEqual(r('22F190'), 'NO DATA');
+  assert.strictEqual(r('ATRV'), 'OK');
+  for (const c of P.INIT_AT) r(c);                       // adapter settings are never recorded, so never "missing"
+  assert.deepStrictEqual(seen, ['22F190', 'ATRV']);
+  assert.deepStrictEqual([...r.missing()], ['22F190', 'ATRV']);
+});
+
+t('responder always identifies itself as a replay', () => {
+  const r = P.makeReplayResponder({ responses: { ATI: ['ELM327 v2.1'] } });
+  assert.match(r('ATZ'), /replay/);
+  assert.match(r('ATI'), /replay/);
+});
+
+t('strict responder throws on a missing request', () => {
+  const r = P.makeReplayResponder({ responses: {} }, { strict: true });
+  assert.strictEqual(r('ATE0'), 'OK');
+  assert.throws(() => r('0902'), /Replay has no answer for 0902/);
+});
+
+t('responder rejects a file that is not a replay', () => {
+  for (const bad of [null, {}, { responses: null }]) assert.throws(() => P.makeReplayResponder(bad), /not recognised/);
+});
+
+t('controlled clock steps through the CR-V drive in recorded order', () => {
+  const rep = readReplay(CRV);
+  let now = 1000;
+  const r = P.makeReplayResponder(rep, { clock: () => now, strict: true });
+  const list = rep.responses['223083'];
+  const gearAt = raw => P.honda.gearOf(P.honda.parseGb3083(P.positives(raw, '22', '3083')['1E']))?.gear ?? null;
+  const got = [], want = [];
+  for (let k = 0; k < list.length; k++){
+    now = 1000 + k * rep.stepMs + Math.floor(rep.stepMs / 2);
+    const raw = r('223083'); assert.strictEqual(raw, list[k], `step ${k}`);
+    got.push(gearAt(raw)); want.push(gearAt(list[k]));
+  }
+  assert.deepStrictEqual(got, want);
+  const seq = got.filter(g => g).filter((g, i, a) => i === 0 || g !== a[i - 1]);
+  assert.strictEqual(seq[0], 1, 'drive starts in first gear');
+  assert.ok(seq.indexOf(2) > seq.indexOf(1), 'a 1→2 shift is in the drive');
+  assert.ok(new Set(seq).size >= 4, 'several gears are used');
+  now = 1000 + list.length * rep.stepMs;                // wraps round to the start
+  assert.strictEqual(r('223083'), list[0]);
+});
+
+/* ---------- Privacy: every replay file in the public repo ---------- */
+const VIN_SHAPED = /[A-HJ-NPR-Z0-9]{17}/g;
+const asciiRuns = hex => (hex.match(/.{2}/g) || []).map(b => { const c = parseInt(b, 16); return c >= 32 && c < 127 ? String.fromCharCode(c) : '|'; }).join('');
+function privacyProblems(rep){
+  const out = [];
+  for (const [cmd, list] of Object.entries(rep.responses || {})){
+    if (P.DROP_FROM_SESSION.test(cmd)) out.push(`${cmd} must not be in a replay (serial or identity block)`);
+    for (const raw of list){
+      // Decoded ASCII from each ECU's payload and from the flattened frames, plus the raw text itself
+      // (where a VIN-shaped run must contain a letter beyond F, so plain hex frame lines are not mistaken for one).
+      const texts = [...Object.values(P.demux(raw)).map(asciiRuns), asciiRuns(P.frames(raw))];
+      const found = texts.flatMap(s => [...s.matchAll(VIN_SHAPED)].map(m => m[0]).filter(v => /[A-Z]/.test(v)));
+      found.push(...[...String(raw).matchAll(VIN_SHAPED)].map(m => m[0]).filter(v => /[G-Z]/.test(v)));
+      for (const v of found){
+        if (!/^0+$/.test(v.slice(6))) out.push(`${cmd}: VIN-shaped text ${v.slice(0, 6)}… is not masked`);
+      }
+    }
+  }
+  return out;
+}
+
+t('privacy check catches an unmasked VIN and a serial block', () => {
+  const vinRaw = vm.runInContext(`encodeFrames('10', '490201' + ${JSON.stringify(Buffer.from('SHSRE60000AB12345').toString('hex').toUpperCase())}).join('\\r')`, pure);
+  assert.strictEqual(P.vinOf(vinRaw), 'SHSRE60000AB12345');
+  const probs = privacyProblems({ responses: { '0902': [vinRaw], '223087': ['x'], '22F18C': ['y'] } });
+  assert.ok(probs.some(p => /0902: VIN-shaped/.test(p)), probs.join('; '));
+  assert.ok(probs.some(p => /^223087/.test(p)) && probs.some(p => /^22F18C/.test(p)));
+  assert.deepStrictEqual(privacyProblems({ responses: { '0902': [vm.runInContext(`redactVinRaw(${JSON.stringify(vinRaw)})`, pure)] } }), []);
+});
+
+t('every replay file: no unmasked VIN, no serial blocks, read-only requests, sensible size', () => {
+  assert.ok(replayFiles.length >= 1);
+  for (const f of replayFiles){
+    const rep = readReplay(f);
+    assert.strictEqual(rep.format, 'obd-replay/1', `${f}: format`);
+    assert.deepStrictEqual(privacyProblems(rep), [], `${f}: privacy`);
+    for (const cmd of Object.keys(rep.responses))
+      assert.ok(P.isAllowedRequest(cmd) || P.INIT_AT.includes(cmd), `${f}: recorded request ${cmd} is not read-only`);
+    assert.ok(fs.statSync(path.join(REPLAY_DIR, f)).size < 2e6, `${f}: keep replay files under 2 MB`);
+  }
+});
+
+t('replays/index.json lists every replay file, and only existing ones', () => {
+  const idx = JSON.parse(src('replays/index.json'));
+  const listed = idx.replays.map(x => x.file);
+  for (const x of idx.replays){
+    assert.match(x.file, /^[\w.-]+\.json$/); assert.ok(x.label, `${x.file} needs a label`);
+    assert.ok(replayFiles.includes(x.file), `index.json lists missing file ${x.file}`);
+  }
+  for (const f of replayFiles) assert.ok(listed.includes(f), `${f} is not listed in replays/index.json`);
+  assert.strictEqual(new Set(listed).size, listed.length, 'duplicate entry in index.json');
+});
+
+/* ---------- Headless end-to-end: the real app against the CR-V demo replay ---------- */
+function appSandbox(){
+  const els = {}, listeners = {};
+  const el = id => ({ id, textContent: '', innerHTML: '', className: '', value: '', disabled: false, scrollTop: 0, scrollHeight: 0,
+    style: {}, dataset: {}, classList: { add(){}, remove(){}, toggle(){}, contains: () => false },
+    addEventListener: (ev, fn) => { (listeners[id + ':' + ev] ||= []).push(fn); } });
+  const store = {};
+  const ctx = vm.createContext({
+    console, setTimeout, clearTimeout, setInterval, clearInterval, TextEncoder, TextDecoder, URLSearchParams,
+    document: { getElementById: id => (els[id] ||= el(id)), querySelectorAll: () => [], addEventListener(){}, hidden: false,
+      createElement: () => el('_'), documentElement: el('_') },
+    navigator: {}, location: { search: '' }, window: {},
+    localStorage: { getItem: k => store[k] ?? null, setItem: (k, v) => { store[k] = String(v); } },
+    fetch: async url => {
+      const f = path.join(root, url);
+      if (!f.startsWith(root + path.sep) || !fs.existsSync(f)) return { ok: false, status: 404 };
+      return { ok: true, status: 200, json: async () => JSON.parse(fs.readFileSync(f, 'utf8')) };
+    },
+  });
+  const files = ['core/parsers.js', 'core/safety.js', 'core/replay.js', 'core/transport.js', 'core/profiles.js',
+    ...fs.readdirSync(path.join(root, 'profiles')).sort().map(f => 'profiles/' + f), 'core/app.js'];
+  for (const f of files) vm.runInContext(src(f), ctx, { filename: f });
+  const writes = [];
+  ctx.__writes = writes;
+  return { ctx, els, listeners, writes, run: code => vm.runInContext(code, ctx), log: () => els.log.textContent,
+    click: async id => { for (const fn of listeners[id + ':click'] || []) await fn({ target: els[id] }); } };
+}
+
+t('headless: CR-V replay runs initElm, codes and readiness with no codes and all monitors complete', async () => {
+  const s = appSandbox();
+  // Record what the app sends by wrapping the replay transport's write.
+  const rep = readReplay(CRV);
+  s.ctx.__rep = rep;
+  await s.run(`(async () => { const p = connectReplay(__rep, 'crv-2015-diesel.json');
+    const w = transport.write; transport.write = b => { __writes.push(new TextDecoder().decode(b).trim()); return w(b); };
+    await p; })()`);
+  assert.strictEqual(s.run('transport.kind'), 'replay');
+  assert.strictEqual(s.run('JSON.stringify(respondingEcus)'), '["10","1E"]', 'engine (10) and gearbox (1E) answer 0100');
+  assert.strictEqual(s.run('activeProfile.id'), 'honda-crv-2015-diesel', 'CR-V profile picked from the masked VIN');
+  assert.match(s.els.status.textContent, /Replay · ready/);
+  assert.match(s.log(), /ECUs answering: [^\n]+, /);
+
+  await s.run('scanCodes()');
+  const codes = s.els.codes.innerHTML;
+  assert.strictEqual((codes.match(/Stored: none/g) || []).length, 2, 'engine and gearbox: no stored codes');
+  assert.strictEqual((codes.match(/Pending: none/g) || []).length, 2, 'engine and gearbox: no pending codes');
+  assert.doesNotMatch(codes, /class="warn"|Scan failed/);
+  assert.match(s.log(), /Codes 10: Stored=none Pending=none/);
+  assert.match(s.log(), /Codes 1E: Stored=none Pending=none/);
+
+  await s.run('readReadiness()');
+  const rd = s.els.readiness.innerHTML;
+  assert.match(rd, /MIL \(check-engine light\): <span class="ok">Off/);
+  assert.match(rd, /All supported monitors complete/);
+  assert.match(rd, /compression ignition/);
+  assert.doesNotMatch(rd, /Not complete/);
+
+  // Every request actually written was read-only, and the file answered all of them.
+  assert.ok(s.writes.length >= 10);
+  for (const c of s.writes) assert.ok(P.isAllowedRequest(c) || P.INIT_AT.includes(c), `sent ${c}`);
+  assert.deepStrictEqual([...s.run('transport.replay.missing()')], [], 'the CR-V demo answers every request of this flow');
+  assert.doesNotMatch(s.log(), /Replay has no answer/);
+});
+
+t('headless: a request the replay cannot answer is logged once, and blocked requests still never reach it', async () => {
+  const s = appSandbox();
+  s.ctx.__rep = readReplay(CRV);
+  await s.run(`connectReplay(__rep, 'crv')`);
+  assert.match(await s.run(`command('22F18C')`), /NO DATA/);
+  await s.run(`command('22F18C')`);
+  assert.strictEqual((s.log().match(/Replay has no answer for 22F18C/g) || []).length, 1);
+  await assert.rejects(s.run(`command('1003')`), /Blocked/);
+  assert.ok(!s.run('transport.replay.missing()').includes('1003'), 'a blocked request is refused before the replay sees it');
+});
+
+t('headless: replay buttons come from replays/index.json', async () => {
+  const s = appSandbox();
+  await new Promise(r => setTimeout(r, 20));          // loadReplayList() runs at start-up
+  const html = s.els.replayList.innerHTML;
+  for (const x of JSON.parse(src('replays/index.json')).replays)
+    assert.ok(html.includes(`data-replay="${x.file}"`) && html.includes(`Replay ${x.label}`), `button for ${x.file}`);
+});
+
+(async () => {
+  for (const [name, fn] of pending){ await fn(); n++; console.log('ok -', name); }
+  console.log(`\n${n} tests passed`);
+})().catch(e => { console.error('FAIL:', e); process.exit(1); });

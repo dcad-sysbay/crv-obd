@@ -2,7 +2,7 @@
    discovery, read-only console, drive dashboard, profile selection, replay and session saving.
    Vehicle-specific features come from the active profile (profiles/*.js). */
 'use strict';
-const VERSION = '0.12';
+const VERSION = '0.13';
 let reading=false, loopTimer=null, busy=false, lastRpm=0, surveyReport=null;
 
 const setStatus = (s,on=false) => { $('status').textContent=s; $('dot').classList.toggle('live',on); };
@@ -483,6 +483,16 @@ async function replayFromUrl(url){
   try { const r = await fetch(url); if (!r.ok) throw new Error(r.status); connectReplay(await r.json(), url.split('/').pop()); }
   catch(e){ log(`Could not load replay ${url}: ${e.message}`); }
 }
+// One button per recorded session listed in replays/index.json: {"replays":[{"file":"x.json","label":"…"}]}
+const REPLAY_NAME = /^[\w.-]+\.json$/;
+async function loadReplayList(){
+  const box = $('replayList');
+  try {
+    const r = await fetch('replays/index.json'); if (!r.ok) throw new Error(r.status);
+    const list = ((await r.json()).replays || []).filter(x => x && REPLAY_NAME.test(x.file || ''));
+    box.innerHTML = list.map(x => `<button class="btn" data-replay="${esc(x.file)}">Replay ${esc(x.label || x.file)}</button>`).join('');
+  } catch(e){ box.innerHTML = ''; log(`Replay list not available (${e.message}); a saved session can still be opened.`); }
+}
 function replayFromFile(file){
   const fr = new FileReader();
   fr.onload = () => { try { connectReplay(JSON.parse(fr.result), file.name); } catch(e){ log(`Replay file not valid JSON: ${e.message}`); } };
@@ -501,7 +511,7 @@ $('connect').addEventListener('click', () => connect(false));
 $('connectAll').addEventListener('click', () => connect(true));
 $('disconnect').addEventListener('click', () => transport?.close());
 $('connectSerial').addEventListener('click', connectSerial);
-$('replayDemo').addEventListener('click', () => replayFromUrl('replays/crv-2015-diesel.json'));
+$('replayList').addEventListener('click', e => { const f = e.target?.dataset?.replay; if (f && REPLAY_NAME.test(f)) replayFromUrl('replays/' + f); });
 $('replayFile').addEventListener('change', e => { const f = e.target.files[0]; if (f) replayFromFile(f); e.target.value=''; });
 $('saveSession').addEventListener('click', saveSession);
 $('profileSel').addEventListener('change', e => {
@@ -531,5 +541,6 @@ $('cin').addEventListener('keydown', e => { if (e.key === 'Enter') consoleSend()
 fillProfileSelect();
 applyProfile(chosenProfileId() === 'auto' ? profileById('honda-crv-2015-diesel') || profileById('generic') : profileById(chosenProfileId()) || profileById('generic'));
 if (!navigator.bluetooth && !('serial' in navigator)){ setStatus('Open in Chrome on Android'); $('deviceName').textContent='Chrome with Web Serial or Web Bluetooth (HTTPS) is required — or try a replay'; }
+loadReplayList();
 const qp = new URLSearchParams(location.search).get('replay');
 if (qp && /^replays\/[\w.-]+\.json$/.test(qp)) replayFromUrl(qp);

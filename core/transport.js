@@ -27,8 +27,7 @@ const decoder = new TextDecoder();
 /* ---------- Session recorder: every request and raw reply, for replay testing ---------- */
 const session = {startedAt:null, entries:[]};
 function recordEntry(cmd, raw){ if (session.entries.length < 30000) session.entries.push({t:Date.now(), cmd, raw}); }
-// Serials and full VINs are never written into a saved session.
-const DROP_FROM_SESSION = /^(22F18C|223087|22F18A)$/;
+// Serials and full VINs are never written into a saved session (DROP_FROM_SESSION is in core/replay.js).
 function sessionToReplay(note){
   const responses = {};
   for (const {cmd, raw} of session.entries){
@@ -163,21 +162,14 @@ async function connectSerial(){
   } finally { setButtons(); }
 }
 
-/* Replay: a pretend adapter that answers from a recorded session. Clearly labelled; never a live car. */
-function connectReplay(rep, label){
-  if (!rep || !rep.responses) { log('Replay file not recognised'); return; }
-  const idx = {}, t0 = Date.now();
-  const answer = cmd => {
-    if (/^AT(Z|I)$/.test(cmd)) return 'ELM327 v1.5 (replay)';
-    const list = rep.responses[cmd];
-    if (!list || !list.length) return /^AT/.test(cmd) ? 'OK' : 'NO DATA';
-    let i;
-    if (rep.stepMs && list.length > 1) i = Math.floor((Date.now()-t0) / rep.stepMs) % list.length;
-    else { i = idx[cmd] || 0; idx[cmd] = (i + 1) % list.length; }
-    return list[i];
-  };
+/* Replay: a pretend adapter that answers from a recorded session (core/replay.js). Clearly labelled; never a live car.
+   Returns the initialisation promise so tests can wait for it. */
+function connectReplay(rep, label, opts={}){
+  let answer;
+  try { answer = makeReplayResponder(rep, {...opts, onMissing: cmd => log(`Replay has no answer for ${cmd}`)}); }
+  catch(e){ log(e.message); return Promise.resolve(); }
   let open = true;
-  transport = {kind:'replay',
+  transport = {kind:'replay', replay:answer,
     write: b => { const cmd = new TextDecoder().decode(b).trim();
       setTimeout(() => { if (open) handleData(new TextEncoder().encode(String(answer(cmd)).replace(/>\s*$/,'') + '\r\r>')); }, 20); },
     isOpen: () => open,
@@ -186,7 +178,7 @@ function connectReplay(rep, label){
   $('deviceName').textContent = adapterName;
   log(`Replay started from ${label}${rep.note ? ' — ' + rep.note : ''}. Nothing is being sent to a car.`);
   setStatus('Replay · initialising', true); setButtons();
-  initElm().then(() => afterConnect('Replay (recorded session, not a live car)'))
+  return initElm().then(() => afterConnect('Replay (recorded session, not a live car)'))
     .catch(e => { log(`Replay error: ${e.message}`); setStatus('Replay failed'); transport?.close(); })
     .finally(setButtons);
 }

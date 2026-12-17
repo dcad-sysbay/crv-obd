@@ -1,0 +1,6 @@
+{
+ "about": "Replay files shown as buttons in the Replay box. Every file in replays/ must be listed here (tests check it).",
+ "replays": [
+  {"file": "crv-2015-diesel.json", "label": "CR-V demo drive"}
+ ]
+}
