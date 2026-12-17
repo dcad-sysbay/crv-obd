@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#101923">
-<title>CR‑V OBD Workshop v0.9</title>
+<title>CR‑V OBD Workshop v0.10</title>
 <style>
 :root{color-scheme:dark;--bg:#101923;--panel:#192532;--panel2:#202f3d;--line:#344655;--text:#edf4f7;--muted:#a9bac5;--green:#63d7a4;--amber:#f2bd61;--red:#ff7f79;--blue:#85bdff}
 *{box-sizing:border-box}
@@ -80,7 +80,7 @@ label.small{display:flex;gap:9px;align-items:flex-start;margin:10px 0}
 </style>
 </head>
 <body><main class="wrap">
-<header class="top"><div><div class="eyebrow">Personal diagnostic prototype · v0.9</div><h1 class="title">CR‑V OBD Workshop</h1><div class="subtitle">Standard engine and emissions data from the 2015 CR‑V 1.6 i‑DTEC. Connect the Vgate iCar Pro BLE, then read live values, fault codes, readiness monitors and a full capability survey of the engine and gearbox ECUs.</div></div><div class="badge">Android · Chrome · BLE</div></header>
+<header class="top"><div><div class="eyebrow">Personal diagnostic prototype · v0.10</div><h1 class="title">CR‑V OBD Workshop</h1><div class="subtitle">Standard engine and emissions data from the 2015 CR‑V 1.6 i‑DTEC. Connect the Vgate iCar Pro BLE, then read live values, fault codes, readiness monitors and a full capability survey of the engine and gearbox ECUs.</div></div><div class="badge">Android · Chrome · BLE</div></header>
 
 <div class="notice"><strong>Scope:</strong> Generic OBD-II services only (01, 02, 03, 06, 07, 09, 0A), addressed to the engine ECU (CAN ID 10) and gearbox ECU (CAN ID 1E). Honda-proprietary data (ABS/VSA, SRS, AWD, body, DPF soot via service 22) is not read. Everything is read-only; code clearing is deliberately not included.</div>
 
@@ -200,8 +200,9 @@ label.small{display:flex;gap:9px;align-items:flex-start;margin:10px 0}
 </div>
 
 <div id="drive" class="overlay hidden">
- <div class="otop"><span id="dDot" class="live-dot"></span><span class="tt">CR-V · drive</span><span id="dRec" class="small"></span><button id="dSave" class="btn">Save trip CSV</button><button id="dExit" class="btn">Exit</button></div>
+ <div class="otop"><span id="dDot" class="live-dot"></span><span class="tt">CR-V · drive</span><span id="dRec" class="small"></span><button id="dFast" class="btn">Shift focus: OFF</button><button id="dSave" class="btn">Save trip CSV</button><button id="dExit" class="btn">Exit</button></div>
  <div id="dWarn" class="dwarn hidden"></div>
+ <div id="dShifts" class="small hidden" style="margin-top:8px;background:#111b24;border:1px solid var(--line);border-radius:12px;padding:8px 12px;font-variant-numeric:tabular-nums"></div>
  <div class="dgrid">
   <div class="dial">
    <svg viewBox="0 0 300 300"><defs><linearGradient id="rg" x1="0" x2="1"><stop offset="0" stop-color="#85bdff"/><stop offset=".7" stop-color="#63d7a4"/><stop offset="1" stop-color="#ff7f79"/></linearGradient></defs>
@@ -224,7 +225,7 @@ label.small{display:flex;gap:9px;align-items:flex-start;margin:10px 0}
 <script>
 (() => {
 'use strict';
-const VERSION = '0.9';
+const VERSION = '0.10';
 const $ = id => document.getElementById(id);
 const logEl = $('log');
 
@@ -415,6 +416,26 @@ function svcPhaseOf(t, blipDone){
   if (t > 46) return 'hot';
   if (!blipDone) return t < 32 ? 'warm' : 'blip';
   return t < 40 ? 'heat' : 'window';
+}
+// Shift detector: feed samples {ms, turbine, output, atf, speed}; returns a completed shift or null.
+function makeShiftDetector(){
+  let lastEng=null, trans=null;
+  return function(smp){
+    const g = gearOf(smp);
+    if (!g) return null;
+    if (g.state === 'engaged'){
+      let done = null;
+      if (trans && lastEng && g.gear !== lastEng.gear){
+        done = {from:lastEng.gear, to:g.gear, start:lastEng.ms, end:smp.ms, dur:(smp.ms-lastEng.ms)/1000,
+                flare: Math.max(0, trans.maxTurb - lastEng.turbine), atf:lastEng.atf, speed:lastEng.speed, turbAtStart:lastEng.turbine};
+      }
+      lastEng = {gear:g.gear, ms:smp.ms, turbine:smp.turbine, atf:smp.atf, speed:smp.speed}; trans = null;
+      return done;
+    }
+    if (g.state === 'shifting' && lastEng){ trans ||= {maxTurb:smp.turbine}; trans.maxTurb = Math.max(trans.maxTurb, smp.turbine); }
+    if (g.state === 'stopped'){ lastEng=null; trans=null; }
+    return null;
+  };
 }
 /* PARSERS-END */
 
@@ -1028,7 +1049,7 @@ async function svcStart(){
 }
 
 /* ---------- Drive dashboard ---------- */
-let driving=false, trip=[];
+let driving=false, trip=[], fastMode=false, shifts=[];
 function tile(id, value, text, frac, level){
   const el = $(id); el.querySelector('.v span').textContent = text;
   el.querySelector('.s i').style.width = Math.max(0, Math.min(100, frac*100)) + '%';
@@ -1039,13 +1060,21 @@ async function driveStart(){
   stopLive(); busy=true; driving=true; setButtons(); trip=[];
   $('drive').classList.remove('hidden'); keepAwake(true);
   try { await document.documentElement.requestFullscreen?.(); await screen.orientation?.lock?.('landscape'); } catch(e){}
-  let n=0, baro=null, load=null, rail=null, mil=false; const t0=Date.now();
+  let n=0, baro=null, load=null, rail=null, mil=false, rpmLast=null, coolLast=null, mapLast=null; const t0=Date.now();
+  const detect = makeShiftDetector(); shifts=[]; $('dShifts').classList.add('hidden');
   try {
     while (driving && connected()){
-      const a = await read3083(), r = await pid1('0C'), c = await pid1('05'), m = await pid1('0B');
-      if (n % 3 === 0){ const l = await pid1('04'); if (l) load = l[0]*100/255; const fr = await pid1('23'); if (fr) rail = (fr[0]*256+fr[1])*10/100; }
-      if (n % 15 === 0){ const s = await pid1('01'); if (s) mil = !!(s[0] & 128); if (baro == null){ const b = await pid1('33','1E'); if (b) baro = b[0]; } }
-      const rpm = r ? Math.round((r[0]*256+r[1])/4) : null, cool = c ? c[0]-40 : null, map = m ? m[0] : null;
+      const a = await read3083();
+      const slow = !fastMode || n % 8 === 0;
+      const r = (!fastMode || n % 2 === 0) ? await pid1('0C') : null, c = slow ? await pid1('05') : null, m = slow ? await pid1('0B') : null;
+      if (a){
+        const sh = detect({ms:Date.now(), turbine:a.turbine, output:a.output, atf:a.atf, speed:a.speed});
+        if (sh){ shifts.push({...sh, t:new Date(sh.start).toISOString(), coolant:coolLast, load}); renderShifts(); }
+      }
+      if (n % (fastMode ? 24 : 3) === 0){ const l = await pid1('04'); if (l) load = l[0]*100/255; const fr = await pid1('23'); if (fr) rail = (fr[0]*256+fr[1])*10/100; }
+      if (n % (fastMode ? 120 : 15) === 0){ const s = await pid1('01'); if (s) mil = !!(s[0] & 128); if (baro == null){ const b = await pid1('33','1E'); if (b) baro = b[0]; } }
+      if (r) rpmLast = Math.round((r[0]*256+r[1])/4); if (c) coolLast = c[0]-40; if (m) mapLast = m[0];
+      const rpm = rpmLast, cool = coolLast, map = mapLast;
       const boost = map != null ? (map - (baro ?? 101))/100 : null, g = gearOf(a);
       $('dSpd').textContent = a ? a.speed : '—';
       $('dGear').textContent = g ? (g.label === 'P/N' ? 'P/N' : g.label) : '—';
@@ -1067,9 +1096,9 @@ async function driveStart(){
       $('dWarn').classList.toggle('hidden', !warns.length); $('dWarn').textContent = warns.join(' · ');
       trip.push({t:new Date().toISOString(), speed:a?.speed ?? '', gear:g?.gear ?? '', rpm:rpm ?? '', coolant:cool ?? '', atf:a?.atf ?? '', boost_bar:boost!=null?boost.toFixed(2):'', volts:volts ?? '', load:load!=null?Math.round(load):'', rail_bar:rail!=null?Math.round(rail):'', turbine:a?.turbine ?? '', output:a?.output ?? ''});
       if (trip.length > 20000) trip.shift();
-      $('dRec').textContent = `● REC ${fmtTime(Date.now()-t0)} · ${trip.length} rows`;
+      $('dRec').textContent = `● REC ${fmtTime(Date.now()-t0)} · ${trip.length} rows${fastMode?' · FAST':''}`;
       n++;
-      await delay(150);
+      await delay(fastMode ? 0 : 150);
     }
   } finally {
     driving=false; busy=false; setButtons(); keepAwake(false);
@@ -1077,10 +1106,21 @@ async function driveStart(){
     $('drive').classList.add('hidden'); log(`Drive dashboard closed · ${trip.length} rows recorded`);
   }
 }
+function renderShifts(){
+  const el = $('dShifts'); el.classList.remove('hidden');
+  const ups = shifts.filter(x => x.to === x.from + 1).slice(-6).reverse();
+  const one2 = shifts.filter(x => x.from === 1 && x.to === 2);
+  el.innerHTML = `<b>Shifts</b> (latest first): ` + ups.map(x => `<span style="margin-right:14px">${x.from}→${x.to} <b style="color:${x.dur>1.2?'var(--amber)':'var(--green)'}">${x.dur.toFixed(2)} s</b> · flare +${x.flare} rpm · ATF ${x.atf}°</span>`).join('')
+    + (one2.length ? `<br>1→2 so far: ${one2.length} · avg ${(one2.reduce((s,x)=>s+x.dur,0)/one2.length).toFixed(2)} s` : '');
+}
 function saveTrip(){
   if (!trip.length) return;
   const cols = Object.keys(trip[0]);
   download(`crv-trip-${stamp()}.csv`, [cols.join(','), ...trip.map(r => cols.map(k => r[k]).join(','))].join('\n'), 'text/csv');
+  if (shifts.length){
+    const sc = ['t','from','to','dur','flare','turbAtStart','atf','coolant','speed','load'];
+    setTimeout(() => download(`crv-shifts-${stamp()}.csv`, [sc.join(','), ...shifts.map(x => sc.map(k => x[k] ?? '').join(','))].join('\n'), 'text/csv'), 800);
+  }
 }
 
 /* ---------- Wiring ---------- */
@@ -1107,6 +1147,7 @@ $('svcDl').addEventListener('click', () => svcRec && download(`crv-atf-service-$
 $('openDrive').addEventListener('click', driveStart);
 $('dExit').addEventListener('click', () => { driving = false; });
 $('dSave').addEventListener('click', saveTrip);
+$('dFast').addEventListener('click', () => { fastMode = !fastMode; $('dFast').textContent = `Shift focus: ${fastMode?'ON':'OFF'}`; $('dFast').classList.toggle('primary', fastMode); });
 document.addEventListener('visibilitychange', () => { if (!document.hidden && (driving || svcRunning)) keepAwake(true); });
 showValidation(loadValidation());
 $('sweep').addEventListener('click', runSweep);
