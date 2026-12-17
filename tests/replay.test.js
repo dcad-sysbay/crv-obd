@@ -280,6 +280,54 @@ if (process.env.WRITE_DRIVE_GOLDEN) t('write the CR-V drive recording', async ()
   fs.writeFileSync(GOLDEN, JSON.stringify(out, null, 1) + '\n');
 });
 
+if (!process.env.WRITE_DRIVE_GOLDEN){
+  const golden = JSON.parse(fs.readFileSync(GOLDEN, 'utf8'));
+  for (const [k, o] of [['normal', { rows: 120 }], ['fast', { rows: 600, fast: true }]])
+    t(`headless: CR-V drive dashboard and trip/shift CSV match v0.13 exactly (${k} mode)`, async () => {
+      const r = await recordDrive({ ...o, tiles: CRV_TILES }), g = golden[k];
+      assert.strictEqual(r.title, 'CR-V · drive');
+      assert.strictEqual(tileMarkup(r.s.ctx.document.getElementById('dTiles').innerHTML), golden.tilesHtml, 'tile markup');
+      assert.strictEqual(r.writes.join(' '), g.writes, 'requests sent, in order');
+      r.snaps.forEach((x, i) => assert.strictEqual(x, g.snaps[i], `dashboard after update ${i + 1}`));
+      assert.strictEqual(r.snaps.length, g.snaps.length);
+      assert.deepStrictEqual(r.files.map(f => f.name), g.files.map(f => f.name), 'download names');
+      r.files.forEach((f, i) => assert.strictEqual(f.text, g.files[i].text, `${f.name} byte for byte`));
+      assert.strictEqual(r.files[0].text.split('\n')[0], 't,speed,gear,rpm,coolant,atf,boost_bar,volts,load,rail_bar,turbine,output');
+      assert.strictEqual(r.files[1].text.split('\n')[0], 't,from,to,dur,flare,turbAtStart,atf,coolant,speed,load');
+      assert.ok(r.files[1].text.includes(',1,2,'), 'the recording includes a 1→2 shift');
+      assert.deepStrictEqual(r.missing, []);
+    });
+}
+
+t('headless: generic profile on the CR-V replay shows standard tiles only and records their columns', async () => {
+  const r = await recordDrive({ profile: 'generic', rows: 30, tiles: ['tCool', 'tVolt', 'tLoad', 'tIat'] });
+  const html = r.s.ctx.document.getElementById('dTiles').innerHTML;
+  assert.deepStrictEqual([...html.matchAll(/id="(\w+)"/g)].map(m => m[1]), ['tCool', 'tVolt', 'tLoad', 'tIat']);
+  assert.strictEqual(r.title, 'Car · drive');
+  assert.ok(!r.writes.includes('223083') && !r.writes.includes('010B') && !r.writes.includes('0123') && !r.writes.includes('0133'),
+    'no Honda block, boost, rail or barometer requests');
+  assert.ok(r.writes.includes('010D') && r.writes.includes('ATRV'), 'speed and voltage from standard requests');
+  assert.strictEqual(r.files.length, 1, 'no shifts CSV without a shift detector');
+  const [head, ...rows] = r.files[0].text.split('\n');
+  assert.strictEqual(head, 't,speed,gear,rpm,coolant,volts,load,intake');
+  assert.strictEqual(r.files[0].name, 'obd-trip-' + r.files[0].name.slice(9));
+  assert.strictEqual(rows.length, 30);
+  for (const x of rows) assert.strictEqual(x.split(',').length, 8);
+  assert.match(rows[0], /^2026-12-17T12:00:\d\d\.\d{3}Z,\d+,,\d+,\d+,[\d.]+,\d+,\d+$/, rows[0]);
+  for (const w of r.writes) assert.ok(P.isAllowedRequest(w), `sent ${w}`);
+  assert.deepStrictEqual(r.missing, [], 'the CR-V replay answers every standard request');
+});
+
+t('auto-detect starts on the generic profile until a VIN is read', async () => {
+  const s = appSandbox();
+  assert.strictEqual(s.run('activeProfile.id'), 'generic');
+  assert.match(s.ctx.document.getElementById('dTiles').innerHTML, /id="tIat"/);
+  s.ctx.__rep = readReplay(CRV);
+  await s.run(`connectReplay(__rep, 'crv')`);
+  assert.strictEqual(s.run('activeProfile.id'), 'honda-crv-2015-diesel');
+  assert.match(s.ctx.document.getElementById('dTiles').innerHTML, /id="tAtf"/);
+});
+
 (async () => {
   for (const [name, fn] of pending){ await fn(); n++; console.log('ok -', name); }
   console.log(`\n${n} tests passed`);

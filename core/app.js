@@ -2,7 +2,7 @@
    discovery, read-only console, drive dashboard, profile selection, replay and session saving.
    Vehicle-specific features come from the active profile (profiles/*.js). */
 'use strict';
-const VERSION = '0.13';
+const VERSION = '0.14';
 let reading=false, loopTimer=null, busy=false, lastRpm=0, surveyReport=null;
 
 const setStatus = (s,on=false) => { $('status').textContent=s; $('dot').classList.toggle('live',on); };
@@ -355,8 +355,8 @@ function download(name, text, type='application/json'){
 }
 const stamp = () => new Date().toISOString().replace(/:/g,'-').slice(0,19);
 
-/* ---------- Drive dashboard (core; the profile supplies speed/gear/ATF where it can) ---------- */
-let driving=false, trip=[], fastMode=false, shifts=[];
+/* ---------- Drive dashboard (core polls and draws; the profile's dashboard says what — see core/profiles.js) ---------- */
+let driving=false, trip=[], fastMode=false, shifts=[], tripColumns=[];
 function tile(id, value, text, frac, level){
   const el = $(id); el.querySelector('.v span').textContent = text;
   el.querySelector('.s i').style.width = Math.max(0, Math.min(100, frac*100)) + '%';
@@ -365,51 +365,54 @@ function tile(id, value, text, frac, level){
 async function atrv(){ try { const m = clean(await command('ATRV', 2500)).match(/(\d+(?:\.\d+)?)\s*V/i); return m ? parseFloat(m[1]) : null; } catch(e){ return null; } }
 async function driveStart(){
   if (busy) return;
-  const D = activeProfile?.dashboard || {};
-  stopLive(); busy=true; driving=true; setButtons(); trip=[];
+  const D = resolveDashboard(activeProfile), tiles = D.tiles;
+  const early = tiles.filter(t => t.pid && t.every[0] === 1), later = tiles.filter(t => t.pid && t.every[0] !== 1);
+  const wantBaro = tiles.some(t => t.baro);
+  stopLive(); busy=true; driving=true; setButtons(); trip=[]; tripColumns = D.csvColumns;
   $('dTitle').textContent = `${activeProfile?.short || 'Car'} · drive`;
-  $('tAtf').classList.toggle('hidden', !D.atf);
+  $('dTiles').innerHTML = tilesHtml(tiles);
   $('dFast').classList.toggle('hidden', !D.shiftDetector);
   $('drive').classList.remove('hidden'); keepAwake(true);
   try { await document.documentElement.requestFullscreen?.(); await screen.orientation?.lock?.('landscape'); } catch(e){}
-  let n=0, baro=null, load=null, rail=null, mil=false, rpmLast=null, coolLast=null, mapLast=null, spdLast=null, voltLast=null; const t0=Date.now();
+  let n=0, baro=null, mil=false, rpmLast=null, spdLast=null, voltLast=null, vals={}; const t0=Date.now(), pid={};
+  const due = (t, fast) => n % t.every[fast ? 1 : 0] === 0;
+  const readTiles = async (list, fast) => { for (const t of list) if (due(t, fast)){ const b = await pid1(t.pid, t.ecu); if (b) pid[t.pid] = b; } };
   const detect = D.shiftDetector ? D.shiftDetector() : null; shifts=[]; $('dShifts').classList.add('hidden');
   try {
     while (driving && connected()){
       const a = D.sample ? await D.sample() : null;
       const fast = fastMode && !!detect;
-      const slow = !fast || n % 8 === 0;
-      const r = (!fast || n % 2 === 0) ? await pid1('0C') : null, c = slow ? await pid1('05') : null, m = slow ? await pid1('0B') : null;
+      const r = (!fast || n % 2 === 0) ? await pid1('0C') : null;
+      await readTiles(early, fast);
       if (a && detect && a.turbine != null){
+        // Shift rows carry the previous update's coolant and load (the values on screen when the shift began).
         const sh = detect({ms:Date.now(), turbine:a.turbine, output:a.output, atf:a.atf, speed:a.speed});
-        if (sh){ shifts.push({...sh, t:new Date(sh.start).toISOString(), coolant:coolLast, load}); renderShifts(); }
+        if (sh){ shifts.push({...sh, t:new Date(sh.start).toISOString(), coolant:vals.coolant ?? null, load:vals.load ?? null}); renderShifts(); }
       }
       if (a?.speed != null) spdLast = a.speed; else { const s = await pid1('0D'); if (s) spdLast = s[0]; }
       if (a?.volts != null) voltLast = a.volts; else if (n % 5 === 0) voltLast = await atrv() ?? voltLast;
-      if (n % (fast ? 24 : 3) === 0){ const l = await pid1('04'); if (l) load = l[0]*100/255; const fr = await pid1('23'); if (fr) rail = (fr[0]*256+fr[1])*10/100; }
+      await readTiles(later, fast);
       if (n % (fast ? 120 : 15) === 0){ const s = await pid1('01'); if (s) mil = !!(s[0] & 128);
-        if (baro == null){ const b = await pid1('33', D.baroEcu || engineEcu()); if (b) baro = b[0]; } }
-      if (r) rpmLast = Math.round((r[0]*256+r[1])/4); if (c) coolLast = c[0]-40; if (m) mapLast = m[0];
-      const rpm = rpmLast, cool = coolLast, map = mapLast, volts = voltLast;
-      const boost = map != null ? (map - (baro ?? 101))/100 : null, g = a?.gear || null;
+        if (wantBaro && baro == null){ const b = await pid1('33', D.baroEcu || engineEcu()); if (b) baro = b[0]; } }
+      if (r) rpmLast = Math.round((r[0]*256+r[1])/4);
+      const rpm = rpmLast, g = a?.gear || null;
+      const ctx = {pid, a, rpm, speed:spdLast, volts:voltLast, baro, limits:D.limits};
+      const states = tiles.map(t => tileState(t, ctx));
+      vals = Object.fromEntries(tiles.map((t,k) => [t.key, states[k].v]));
       $('dSpd').textContent = spdLast ?? '—';
       $('dGear').textContent = g ? g.label : '—';
       $('dRpm').textContent = rpm != null ? `${rpm} rpm` : '— rpm';
-      $('dArc').setAttribute('stroke-dasharray', `${603*Math.min(1,(rpm||0)/(activeProfile?.dashboard?.rpmMax || 5000))} 804`);
-      $('dArc').setAttribute('stroke', rpm>=4000 ? '#ff7f79' : rpm>=2500 ? '#63d7a4' : '#85bdff');
-      tile('tCool', cool, cool ?? '—', cool!=null?(cool-40)/80:0, cool>=108?'bad':cool>=102?'warn':null);
-      if (D.atf) tile('tAtf', a?.atf, a?.atf ?? '—', a?.atf!=null?(a.atf-20)/100:0, a?.atf>=115?'bad':a?.atf>=100?'warn':null);
-      tile('tBoost', boost, boost!=null ? boost.toFixed(2) : '—', boost!=null?boost/1.6:0, null);
-      tile('tVolt', volts, volts!=null ? volts.toFixed(1) : '—', volts!=null?(volts-11)/4:0, volts!=null && rpm>500 && volts<12.8 ? 'warn' : volts!=null && volts>15.0 ? 'bad' : null);
-      tile('tLoad', load, load!=null ? Math.round(load) : '—', (load||0)/100, null);
-      tile('tRail', rail, rail!=null ? Math.round(rail) : '—', (rail||0)/1800, null);
+      $('dArc').setAttribute('stroke-dasharray', `${603*Math.min(1,(rpm||0)/D.rpmMax)} 804`);
+      $('dArc').setAttribute('stroke', rpm>=D.rpmBands[1] ? '#ff7f79' : rpm>=D.rpmBands[0] ? '#63d7a4' : '#85bdff');
+      tiles.forEach((t,k) => tile(t.id, states[k].v, states[k].text, states[k].frac, states[k].level));
       const warns = [];
       if (mil) warns.push('Check-engine light ON — run a code scan when parked');
-      if (cool >= 108) warns.push(`Coolant ${cool} °C — pull over safely`);
-      if (a?.atf >= 115) warns.push(`Gearbox oil ${a.atf} °C — ease off`);
-      if (volts != null && rpm > 500 && volts < 12.8) warns.push(`Battery ${volts.toFixed(1)} V while running — charging low`);
+      for (const st of states) if (st.warn) warns.push(st.warn);
       $('dWarn').classList.toggle('hidden', !warns.length); $('dWarn').textContent = warns.join(' · ');
-      trip.push({t:new Date().toISOString(), speed:spdLast ?? '', gear:g?.gear ?? '', rpm:rpm ?? '', coolant:cool ?? '', atf:a?.atf ?? '', boost_bar:boost!=null?boost.toFixed(2):'', volts:volts ?? '', load:load!=null?Math.round(load):'', rail_bar:rail!=null?Math.round(rail):'', turbine:a?.turbine ?? '', output:a?.output ?? ''});
+      const row = {t:new Date().toISOString(), speed:spdLast ?? '', gear:g?.gear ?? '', rpm:rpm ?? ''};
+      tiles.forEach((t,k) => { row[t.key] = states[k].csv; });
+      for (const k of tripColumns) if (!(k in row)) row[k] = a?.[k] ?? '';
+      trip.push(row);
       if (trip.length > 20000) trip.shift();
       $('dRec').textContent = `● REC ${fmtTime(Date.now()-t0)} · ${trip.length} rows${fast?' · FAST':''}${transport?.kind==='replay'?' · REPLAY':''}`;
       n++;
@@ -430,7 +433,7 @@ function renderShifts(){
 }
 function saveTrip(){
   if (!trip.length) return;
-  const pre = activeProfile?.filePrefix || 'obd', cols = Object.keys(trip[0]);
+  const pre = activeProfile?.filePrefix || 'obd', cols = tripColumns;
   download(`${pre}-trip-${stamp()}.csv`, [cols.join(','), ...trip.map(r => cols.map(k => r[k]).join(','))].join('\n'), 'text/csv');
   if (shifts.length){
     const sc = ['t','from','to','dur','flare','turbAtStart','atf','coolant','speed','load'];
@@ -453,6 +456,7 @@ function applyProfile(p){
   $('swRange').innerHTML = (p.sweepPresets || '') + COMMON_SWEEPS;
   $('discNote').innerHTML = p.discoveryNote || '';
   $('carName').textContent = p.name;
+  $('dTiles').innerHTML = tilesHtml(resolveDashboard(p).tiles);
   p.init?.();
   setButtons();
   log(`Vehicle profile: ${p.name}`);
@@ -539,7 +543,8 @@ $('csend').addEventListener('click', consoleSend);
 $('cin').addEventListener('keydown', e => { if (e.key === 'Enter') consoleSend(); });
 
 fillProfileSelect();
-applyProfile(chosenProfileId() === 'auto' ? profileById('honda-crv-2015-diesel') || profileById('generic') : profileById(chosenProfileId()) || profileById('generic'));
+// Auto-detect starts on the generic profile; the car's own profile is applied once its VIN is read.
+applyProfile(chosenProfileId() === 'auto' ? profileById('generic') : profileById(chosenProfileId()) || profileById('generic'));
 if (!navigator.bluetooth && !('serial' in navigator)){ setStatus('Open in Chrome on Android'); $('deviceName').textContent='Chrome with Web Serial or Web Bluetooth (HTTPS) is required — or try a replay'; }
 loadReplayList();
 const qp = new URLSearchParams(location.search).get('replay');

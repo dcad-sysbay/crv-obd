@@ -15,7 +15,7 @@ load('core/profiles.js');
 for (const f of fs.readdirSync(path.join(root, 'profiles')).sort()) load('profiles/' + f);
 const core = vm.runInContext(`({ setEcu: e => { currentEcu = e; }, frames, demux, payload, bitmap, parseDtcs,
   decodeReadiness, decodePid, parseMode06, positives, encodeFrames, vinOf, redactVinRaw, PROFILES, detectProfile,
-  isAllowedRequest })`, ctx);
+  isAllowedRequest, resolveDashboard, tileState, STD_TILES, DASH_LIMITS })`, ctx);
 const honda = core.PROFILES.find(p => p.id === 'honda-crv-2015-diesel').parsers;
 const P = { ...core, ...honda };
 P.setEcu('10');
@@ -126,6 +126,56 @@ t('every profile has the required fields and only whitelisted requests', () => {
     const src = fs.readFileSync(path.join(root, 'profiles', p.id + '.js'), 'utf8');
     for (const m of src.matchAll(/command\('([0-9A-Z]+)'/g)) assert.ok(P.isAllowedRequest(m[1]), `${p.id} sends non-whitelisted ${m[1]}`);
   }
+});
+
+t('every profile dashboard resolves to valid tiles, CSV columns and read-only polls', () => {
+  for (const p of P.PROFILES){
+    const D = P.resolveDashboard(p);
+    assert.ok(D.tiles.length >= 1, `${p.id}: no tiles`);
+    assert.strictEqual(D.tiles.length, (p.dashboard.tiles || []).length, `${p.id}: a tile name is not in STD_TILES`);
+    for (const t of D.tiles){
+      for (const k of ['id', 'key', 'label', 'unit']) assert.ok(typeof t[k] === 'string' && t[k], `${p.id}: tile lacks ${k}`);
+      assert.strictEqual(typeof t.value, 'function');
+      if (t.pid){
+        assert.ok(P.isAllowedRequest('01' + t.pid), `${p.id}: tile ${t.id} polls non-whitelisted 01${t.pid}`);
+        assert.ok(Array.isArray(t.every) && t.every.length === 2 && t.every.every(x => Number.isInteger(x) && x >= 1), `${p.id}: ${t.id} every`);
+      }
+    }
+    assert.strictEqual(new Set(D.tiles.map(t => t.id)).size, D.tiles.length, `${p.id}: duplicate tile id`);
+    assert.strictEqual(new Set(D.csvColumns).size, D.csvColumns.length, `${p.id}: duplicate CSV column`);
+    same(D.csvColumns.slice(0, 4), ['t', 'speed', 'gear', 'rpm']);
+  }
+  same(P.resolveDashboard(P.PROFILES.find(p => p.id === 'honda-crv-2015-diesel')).csvColumns,
+    ['t','speed','gear','rpm','coolant','atf','boost_bar','volts','load','rail_bar','turbine','output']);
+  same(P.resolveDashboard(P.PROFILES.find(p => p.id === 'generic')).csvColumns, ['t','speed','gear','rpm','coolant','volts','load','intake']);
+});
+
+t('dashboard warnings: coolant, charging and gearbox oil thresholds, and profile overrides', () => {
+  const crv = P.resolveDashboard(P.PROFILES.find(p => p.id === 'honda-crv-2015-diesel'));
+  const tileOf = id => crv.tiles.find(t => t.id === id);
+  const st = (id, c, limits = crv.limits) => P.tileState(tileOf(id), { pid: {}, a: null, rpm: null, volts: null, baro: null, limits, ...c });
+  same(P.DASH_LIMITS, { coolantWarn: 102, coolantBad: 108, chargeLow: 12.8, voltsHigh: 15.0 });
+  const cool = v => st('tCool', { pid: { '05': [v + 40] } });
+  assert.strictEqual(cool(101).level, null); assert.strictEqual(cool(102).level, 'warn'); assert.strictEqual(cool(108).level, 'bad');
+  assert.strictEqual(cool(107).warn, null); assert.strictEqual(cool(108).warn, 'Coolant 108 °C — pull over safely');
+  assert.strictEqual(st('tCool', {}).text, '—'); assert.strictEqual(st('tCool', {}).csv, '');
+  const volt = (v, rpm) => st('tVolt', { volts: v, rpm });
+  assert.strictEqual(volt(12.7, 800).level, 'warn');
+  assert.strictEqual(volt(12.7, 800).warn, 'Battery 12.7 V while running — charging low');
+  assert.strictEqual(volt(12.7, 400).level, null, 'engine off: resting voltage is not a charging fault');
+  assert.strictEqual(volt(12.8, 800).level, null);
+  assert.strictEqual(volt(15.1, 800).level, 'bad');
+  assert.strictEqual(volt(14.0, 800).text, '14.0');
+  const atf = v => st('tAtf', { a: { atf: v } });
+  assert.strictEqual(atf(99).level, null); assert.strictEqual(atf(100).level, 'warn'); assert.strictEqual(atf(115).level, 'bad');
+  assert.strictEqual(atf(115).warn, 'Gearbox oil 115 °C — ease off');
+  const boost = st('tBoost', { pid: { '0B': [181] }, baro: 100 });
+  assert.strictEqual(boost.text, '0.81'); assert.strictEqual(boost.csv, '0.81');
+  assert.strictEqual(st('tBoost', { pid: { '0B': [101] } }).text, '0.00', 'barometer defaults to 101 kPa');
+  // A profile can move a threshold without copying the tile.
+  const lim = P.resolveDashboard({ dashboard: { tiles: ['coolant'], limits: { coolantWarn: 105 } } }).limits;
+  assert.strictEqual(lim.coolantWarn, 105); assert.strictEqual(lim.coolantBad, 108);
+  assert.strictEqual(st('tCool', { pid: { '05': [144] } }, lim).level, null);
 });
 
 t('CR-V demo replay: no VIN or serial, and it drives through gears', () => {
