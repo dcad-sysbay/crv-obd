@@ -69,7 +69,7 @@ function sandbox(){
     console, setTimeout, clearTimeout, TextEncoder, TextDecoder,
     document: { getElementById: id => (els[id] ||= el()) }, navigator: {}
   });
-  for (const f of ['core/parsers.js', 'core/safety.js', 'core/transport.js', 'core/profiles.js'])
+  for (const f of ['core/parsers.js', 'core/safety.js', 'core/replay.js', 'core/transport.js', 'core/profiles.js'])
     vm.runInContext(src(f), ctx, { filename: f });
   const writes = [];
   ctx.__writes = writes;

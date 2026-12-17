@@ -39,18 +39,34 @@ index.html                    app shell: markup + CSS, loads the scripts below i
 core/parsers.js               pure functions: frames, demux, payload, bitmap, parseDtcs, decodeReadiness, PIDS,
                               parseMode06, positives/negatives, asciiOf, encodeFrames, vinOf, redactVinRaw
 core/safety.js                read-only allowlist: READ_REQUEST, INIT_AT, isAllowedRequest, isAllowedInit (pure)
+core/replay.js                makeReplayResponder (pure): answers requests from a replay file, injectable clock,
+                              reports requests the file cannot answer; DROP_FROM_SESSION (never saved, never in a replay)
 core/transport.js             command() queue (refuses anything not allowed by safety.js), BLE / serial / replay transports, initElm, session recorder
 core/profiles.js              registry: registerProfile, detectProfile (by VIN), activeProfile
 profiles/generic.js           any car, standard OBD only (fallback)
 profiles/honda-crv-2015-diesel.js   CR-V: 22 3083/3087 decoders, gear from ZF ratios, gearbox card, ATF service mode
 core/app.js                   standard cards, discovery, console, drive dashboard, profile switching, replay UI, wiring
 replays/                      recorded sessions for offline testing (VIN masked, serials removed)
+replays/index.json            lists every replay file with a label; the Replay box shows one button per entry
 docs/vehicles/<car>/          car.md (facts) + findings.md (history, analyses) per car
 tools/make-crv-replay.py      rebuilds replays/crv-2015-diesel.json from a survey, discovery log and trip CSV
 legacy/crv-v0.10.html         frozen single-file version that is known to work on the CR-V
 tests/parsers.test.js         loads core + every profile in a sandbox and tests the pure functions and replay files
 tests/safety.test.js          allowlist, fuzz over every service byte, sandboxed command() never writes a blocked request
+tests/replay.test.js          responder + clock, privacy over every replays/*.json, headless run of the real app
+                              (initElm, codes, readiness) against the CR-V demo replay
 ```
+
+### Replays drive the tests
+
+Recorded sessions are the test fixtures. `tests/replay.test.js` loads the whole app (core, every profile, `core/app.js`)
+in a `vm` sandbox with a stub DOM, connects the replay transport to `replays/crv-2015-diesel.json` and runs the real
+start-up, fault-code and readiness reads. Use the same `appSandbox()` to test a new card or profile against its replay.
+- In replay, a request the file has no answer for is logged once (`Replay has no answer for 22F190`) and listed by
+  `transport.replay.missing()`. Use `{strict:true}` in tests to make it throw instead.
+- Pass `{clock}` to `makeReplayResponder` to step a `stepMs` drive exactly (see the gear-sequence test).
+- Every file in `replays/` must be listed in `replays/index.json` and pass the privacy test: no VIN-shaped text unless
+  masked to zeros after character 6, no request matching `DROP_FROM_SESSION`, only read-only requests.
 
 Scripts are classic (not ES modules) and share top-level names. **Profile files must wrap everything in an IIFE**
 and expose decoders via `parsers:` on the profile object, so two profiles never clash.
@@ -67,7 +83,8 @@ Missing dashboard values fall back to standard PIDs (speed 010D, voltage ATRV).
 ### Adding a vehicle
 
 1. Connect with the **generic** profile; run survey, codes, readiness and the identification probe; tap
-   **Save session for replay**. Put the file in `replays/` (check it holds no full VIN or serials).
+   **Save session for replay**. Put the file in `replays/`, add it to `replays/index.json` with a label, and run
+   `node tests/replay.test.js` (it fails on a full VIN, a serial block or an unlisted file).
 2. Create `docs/vehicles/<car>/car.md` and `findings.md`.
 3. Copy `profiles/generic.js` to `profiles/<make>-<model>-<year>-<fuel>.js`, add a `match()` and the
    `<script>` tag in `index.html` (before `core/app.js`).
@@ -76,7 +93,7 @@ Missing dashboard values fall back to standard PIDs (speed 010D, voltage ATRV).
 
 ## Working rules
 
-- After any change: `node tests/parsers.test.js && node tests/safety.test.js` and `for f in core/*.js profiles/*.js; do node --check $f; done`.
+- After any change: `node tests/parsers.test.js && node tests/safety.test.js && node tests/replay.test.js` and `for f in core/*.js profiles/*.js; do node --check $f; done`.
 - For UI changes, also load the page with the CR-V demo replay
   (`python3 -m http.server` then `/?replay=replays/crv-2015-diesel.json`) and check there are no console errors.
 - Bump the version in three places: header text `Personal diagnostic prototype · vX` and `<title>` in `index.html`,

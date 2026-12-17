@@ -8,4 +8,4 @@ vehicle profiles add each car's own decoded data and tools.
 - Project guide for Claude: `CLAUDE.md`
 - Cars: `docs/vehicles/crv/` (2015 Honda CR-V 1.6 i-DTEC), `docs/vehicles/mini/` (planned)
 - Previous single-file CR-V version: `legacy/crv-v0.10.html`
-- Tests: `node tests/parsers.test.js`
+- Tests: `node tests/parsers.test.js && node tests/safety.test.js && node tests/replay.test.js`
