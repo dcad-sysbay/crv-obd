@@ -10,10 +10,12 @@ const root = path.join(__dirname, '..');
 const ctx = vm.createContext({ console });
 const load = f => vm.runInContext(fs.readFileSync(path.join(root, f), 'utf8'), ctx, { filename: f });
 load('core/parsers.js');
+load('core/safety.js');
 load('core/profiles.js');
 for (const f of fs.readdirSync(path.join(root, 'profiles')).sort()) load('profiles/' + f);
 const core = vm.runInContext(`({ setEcu: e => { currentEcu = e; }, frames, demux, payload, bitmap, parseDtcs,
-  decodeReadiness, decodePid, parseMode06, positives, encodeFrames, vinOf, redactVinRaw, PROFILES, detectProfile })`, ctx);
+  decodeReadiness, decodePid, parseMode06, positives, encodeFrames, vinOf, redactVinRaw, PROFILES, detectProfile,
+  isAllowedRequest })`, ctx);
 const honda = core.PROFILES.find(p => p.id === 'honda-crv-2015-diesel').parsers;
 const P = { ...core, ...honda };
 P.setEcu('10');
@@ -119,11 +121,10 @@ t('profile detection: CR-V by VIN, otherwise generic', () => {
 });
 
 t('every profile has the required fields and only whitelisted requests', () => {
-  const SAFE = /^(ATI|ATRV|ATDP|ATDPN|AT@1)$|^(01|02|06|09)[0-9A-F]{2,4}$|^(03|07|0A)$|^21[0-9A-F]{2}$|^22[0-9A-F]{4}$/;
   for (const p of P.PROFILES){
     for (const k of ['id', 'name', 'short', 'filePrefix', 'vehicle', 'ecuNames', 'dashboard']) assert.ok(p[k] !== undefined, `${p.id} lacks ${k}`);
     const src = fs.readFileSync(path.join(root, 'profiles', p.id + '.js'), 'utf8');
-    for (const m of src.matchAll(/command\('([0-9A-Z]+)'/g)) assert.ok(SAFE.test(m[1]), `${p.id} sends non-whitelisted ${m[1]}`);
+    for (const m of src.matchAll(/command\('([0-9A-Z]+)'/g)) assert.ok(P.isAllowedRequest(m[1]), `${p.id} sends non-whitelisted ${m[1]}`);
   }
 });
 

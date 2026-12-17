@@ -2,7 +2,7 @@
    discovery, read-only console, drive dashboard, profile selection, replay and session saving.
    Vehicle-specific features come from the active profile (profiles/*.js). */
 'use strict';
-const VERSION = '0.11';
+const VERSION = '0.12';
 let reading=false, loopTimer=null, busy=false, lastRpm=0, surveyReport=null;
 
 const setStatus = (s,on=false) => { $('status').textContent=s; $('dot').classList.toggle('live',on); };
@@ -213,7 +213,6 @@ function downloadSurvey(){
 /* ---------- Manufacturer data discovery (read-only) ---------- */
 const disc = {found:{}, samples:[], probes:[]};   // found key: ecu|svc|id
 let sweepAbort=false, watching=false;
-const SAFE = /^(ATI|ATRV|ATDP|ATDPN|AT@1)$|^(01|02|06|09)[0-9A-F]{2,4}$|^(03|07|0A)$|^21[0-9A-F]{2}$|^22[0-9A-F]{4}$/;
 function addFound(ecu, svc, id, hex){
   const k = `${ecu}|${svc}|${id}`;
   if (!disc.found[k]) disc.found[k] = {ecu, svc, id, hex, firstSeen:new Date().toISOString()};
@@ -316,7 +315,7 @@ async function runWatch(){
 async function consoleSend(){
   const v = $('cin').value.replace(/\s/g,'').toUpperCase(); if (!v) return;
   const out = $('cout'), put = s => { out.textContent += (out.textContent?'\n':'') + s; out.scrollTop = out.scrollHeight; };
-  if (!SAFE.test(v)){ put(`> ${v}\nBlocked: only read-only requests are allowed here.`); return; }
+  if (!isAllowedRequest(v)){ put(`> ${v}\nBlocked: only read-only requests are allowed here.`); return; }
   if (busy){ put('Busy — stop the current task first.'); return; }
   try {
     const raw = await command(v, 6000); put(`> ${v}\n${clean(raw)}`);

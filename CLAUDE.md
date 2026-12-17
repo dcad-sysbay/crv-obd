@@ -21,9 +21,11 @@ A generic core does standard OBD for any car; one **vehicle profile** per car ad
 
 1. **Read-only.** Never send services that write, clear, open sessions or run routines:
    no `04`, `10`, `11`, `14`, `27`, `2E`, `2F`, `31`, `34`–`37`, `3B`, `85`, etc.
-2. The console whitelist (`SAFE` regex in `core/app.js`) only allows: `ATI ATRV ATDP ATDPN AT@1`, `01/02/06/09` + PID,
-   `03`, `07`, `0A`, `21xx`, `22xxxx`. Keep it that way. Profiles may only send requests that match it
-   (a test checks every `command('…')` literal in `profiles/`).
+2. The allowlist (`READ_REQUEST` in `core/safety.js`) only allows: `ATI ATRV ATDP ATDPN AT@1`, `01/02/06/09` + PID,
+   `03`, `07`, `0A`, `21xx`, `22xxxx`. Keep it that way. `command()` in `core/transport.js` enforces it for every
+   transport (replay included) and rejects anything else before it is written; the fixed adapter settings in
+   `INIT_AT` (`ATZ ATE0 ATL0 ATS0 ATH1 ATSP0 ATCAF1`) pass only while `initElm()` runs. `tests/safety.test.js` checks
+   every `command('…')` literal and fails on any new dynamic `command()` call site until it is reviewed and listed.
 3. Never attempt security access (seed/key), key guessing or leaked algorithms, on any make.
 4. No coding/retrofit features (BimmerCode-style) — that is writing.
 5. Any future "extended session" experiment must be opt-in, engine off, clearly labelled — and needs a better adapter.
@@ -36,7 +38,8 @@ A generic core does standard OBD for any car; one **vehicle profile** per car ad
 index.html                    app shell: markup + CSS, loads the scripts below in this order
 core/parsers.js               pure functions: frames, demux, payload, bitmap, parseDtcs, decodeReadiness, PIDS,
                               parseMode06, positives/negatives, asciiOf, encodeFrames, vinOf, redactVinRaw
-core/transport.js             command() queue, BLE / serial / replay transports, initElm, session recorder
+core/safety.js                read-only allowlist: READ_REQUEST, INIT_AT, isAllowedRequest, isAllowedInit (pure)
+core/transport.js             command() queue (refuses anything not allowed by safety.js), BLE / serial / replay transports, initElm, session recorder
 core/profiles.js              registry: registerProfile, detectProfile (by VIN), activeProfile
 profiles/generic.js           any car, standard OBD only (fallback)
 profiles/honda-crv-2015-diesel.js   CR-V: 22 3083/3087 decoders, gear from ZF ratios, gearbox card, ATF service mode
@@ -46,6 +49,7 @@ docs/vehicles/<car>/          car.md (facts) + findings.md (history, analyses) p
 tools/make-crv-replay.py      rebuilds replays/crv-2015-diesel.json from a survey, discovery log and trip CSV
 legacy/crv-v0.10.html         frozen single-file version that is known to work on the CR-V
 tests/parsers.test.js         loads core + every profile in a sandbox and tests the pure functions and replay files
+tests/safety.test.js          allowlist, fuzz over every service byte, sandboxed command() never writes a blocked request
 ```
 
 Scripts are classic (not ES modules) and share top-level names. **Profile files must wrap everything in an IIFE**
@@ -72,7 +76,7 @@ Missing dashboard values fall back to standard PIDs (speed 010D, voltage ATRV).
 
 ## Working rules
 
-- After any change: `node tests/parsers.test.js` and `for f in core/*.js profiles/*.js; do node --check $f; done`.
+- After any change: `node tests/parsers.test.js && node tests/safety.test.js` and `for f in core/*.js profiles/*.js; do node --check $f; done`.
 - For UI changes, also load the page with the CR-V demo replay
   (`python3 -m http.server` then `/?replay=replays/crv-2015-diesel.json`) and check there are no console errors.
 - Bump the version in three places: header text `Personal diagnostic prototype · vX` and `<title>` in `index.html`,

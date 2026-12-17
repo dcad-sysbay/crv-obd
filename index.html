@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#101923">
-<title>OBD Workshop v0.11</title>
+<title>OBD Workshop v0.12</title>
 <style>
 :root{color-scheme:dark;--bg:#101923;--panel:#192532;--panel2:#202f3d;--line:#344655;--text:#edf4f7;--muted:#a9bac5;--green:#63d7a4;--amber:#f2bd61;--red:#ff7f79;--blue:#85bdff}
 *{box-sizing:border-box}
@@ -81,7 +81,7 @@ label.small{display:flex;gap:9px;align-items:flex-start;margin:10px 0}
 </style>
 </head>
 <body><main class="wrap">
-<header class="top"><div><div class="eyebrow">Personal diagnostic prototype · v0.11</div><h1 class="title">OBD Workshop</h1><div class="subtitle">Read-only diagnostics for my cars. Standard OBD data works on any car; each vehicle profile adds that car's own decoded data and tools. Current car: <b id="carName">—</b></div></div><div class="badge">Android · Chrome · BLE</div></header>
+<header class="top"><div><div class="eyebrow">Personal diagnostic prototype · v0.12</div><h1 class="title">OBD Workshop</h1><div class="subtitle">Read-only diagnostics for my cars. Standard OBD data works on any car; each vehicle profile adds that car's own decoded data and tools. Current car: <b id="carName">—</b></div></div><div class="badge">Android · Chrome · BLE</div></header>
 
 <div class="notice"><strong>Scope:</strong> Read-only. Standard OBD-II services (01, 02, 03, 06, 07, 09, 0A) plus manufacturer read requests (21, 22) only. Nothing is written, no diagnostic sessions are opened, no tests are run and code clearing is deliberately not included.</div>
 
@@ -174,6 +174,7 @@ label.small{display:flex;gap:9px;align-items:flex-start;margin:10px 0}
 </div>
 <div id="profileOverlays"></div>
 <script src="core/parsers.js"></script>
+<script src="core/safety.js"></script>
 <script src="core/transport.js"></script>
 <script src="core/profiles.js"></script>
 <script src="profiles/generic.js"></script>

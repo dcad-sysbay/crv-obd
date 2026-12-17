@@ -1,6 +1,6 @@
 /* OBD Workshop — core transport: adapter links (BLE, paired Bluetooth serial, replay),
    the single command queue, ELM327 set-up and the session recorder.
-   Read-only: this file only sends what callers give it; callers keep to the whitelist (SAFE in app.js). */
+   Read-only: command() refuses anything outside the allowlist in core/safety.js, for every transport (replay included). */
 'use strict';
 const $ = id => document.getElementById(id);
 const logEl = $('log');
@@ -21,6 +21,7 @@ const CANDIDATES = [
 let device=null, server=null, tx=null, rx=null, bleInfo=null, transport=null, adapterName='OBD adapter';
 let buffer='', pendingResolve=null, queue=Promise.resolve(), lastTimedOut=false;
 let respondingEcus=[], lastCmdAt=0, keepAlive=null;
+let initPhase=false;   // true only while initElm() sends its fixed adapter settings (INIT_AT)
 const decoder = new TextDecoder();
 
 /* ---------- Session recorder: every request and raw reply, for replay testing ---------- */
@@ -47,6 +48,11 @@ function handleData(value){
   if (buffer.includes('>')){ const r=buffer; buffer=''; if (pendingResolve) pendingResolve(r); }
 }
 function command(cmd, timeout=4500){
+  // Hard read-only guard: checked on the exact string, before it can be queued or written.
+  if (!(isAllowedRequest(cmd) || (initPhase && isAllowedInit(cmd)))){
+    log(`Blocked: not a read-only request: ${cmd}`);
+    return Promise.reject(new Error('Blocked: not a read-only request: ' + cmd));
+  }
   if (!transport) return Promise.reject(new Error('Adapter is not connected'));
   const p = queue.then(async () => {
     if (lastTimedOut){ await delay(400); lastTimedOut=false; }   // let a late reply / STOPPED drain
@@ -197,11 +203,14 @@ function disconnected(){
 /* ---------- ELM327 set-up: default broadcast, headers on, replies split by CAN source ---------- */
 async function initElm(){
   const steps = [['ATZ',7000],['ATE0'],['ATL0'],['ATS0'],['ATH1'],['ATSP0'],['ATCAF1']];
-  for (const [c,t] of steps){
-    const r = await command(c, t||3000);
-    log(`${c} → ${clean(r).slice(0,80)}`);
-    if (/\?/.test(r)) throw new Error(`Adapter rejected ${c}`);
-  }
+  initPhase = true;
+  try {
+    for (const [c,t] of steps){
+      const r = await command(c, t||3000);
+      log(`${c} → ${clean(r).slice(0,80)}`);
+      if (/\?/.test(r)) throw new Error(`Adapter rejected ${c}`);
+    }
+  } finally { initPhase = false; }
   respondingEcus=[]; currentEcu=null;
   const r = await command('0100', 15000);              // first request triggers the protocol search
   const d = demux(r);
