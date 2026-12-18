@@ -42,7 +42,8 @@ core/safety.js                read-only allowlist: READ_REQUEST, INIT_AT, isAllo
 core/replay.js                makeReplayResponder (pure): answers requests from a replay file, injectable clock,
                               reports requests the file cannot answer; DROP_FROM_SESSION (never saved, never in a replay)
 core/transport.js             command() queue (refuses anything not allowed by safety.js), BLE / serial / replay transports, initElm, session recorder
-core/profiles.js              registry: registerProfile, detectProfile (by VIN), activeProfile
+core/profiles.js              registry: registerProfile, detectProfile (by VIN), activeProfile; drive dashboard contract:
+                              STD_TILES, DASH_LIMITS, resolveDashboard, tileState, tilesHtml (pure)
 profiles/generic.js           any car, standard OBD only (fallback)
 profiles/honda-crv-2015-diesel.js   CR-V: 22 3083/3087 decoders, gear from ZF ratios, gearbox card, ATF service mode
 core/app.js                   standard cards, discovery, console, drive dashboard, profile switching, replay UI, wiring
@@ -54,7 +55,9 @@ legacy/crv-v0.10.html         frozen single-file version that is known to work o
 tests/parsers.test.js         loads core + every profile in a sandbox and tests the pure functions and replay files
 tests/safety.test.js          allowlist, fuzz over every service byte, sandboxed command() never writes a blocked request
 tests/replay.test.js          responder + clock, privacy over every replays/*.json, headless run of the real app
-                              (initElm, codes, readiness) against the CR-V demo replay
+                              (initElm, codes, readiness, drive dashboard, trip/shift CSV) against the CR-V demo replay
+tests/fixtures/crv-drive-v0.13.json  CR-V drive dashboard + trip/shift CSV recorded headless on the demo replay with
+                              v0.13; the CR-V profile must reproduce it exactly (uploaded CSVs are analysed in this format)
 ```
 
 ### Replays drive the tests
@@ -76,9 +79,22 @@ and expose decoders via `parsers:` on the profile object, so two profiles never 
 `id`, `name`, `short` (dashboard title), `filePrefix` (download names), `vehicle` (survey text),
 `match({vin, ecus})` → true for this car (use VIN make + model code only), `ecuNames`, `sweepPresets` (HTML `<optgroup>`s),
 `discoveryNote`, `cardsHtml` / `overlaysHtml` (inserted into `#profileCards` / `#profileOverlays`), `buttons` (ids enabled
-when connected), `init()` (wire the card buttons), `stop()`, `dashboard: {atf, baroEcu, shiftDetector, rpmMax,
-sample: async () => ({speed, gear:{gear,label}, atf, volts, turbine, output})}`, `parsers`.
-Missing dashboard values fall back to standard PIDs (speed 010D, voltage ATRV).
+when connected), `init()` (wire the card buttons), `stop()`, `dashboard`, `parsers`.
+
+`dashboard: {tiles, limits, rpmMax, rpmBands, csvExtra, baroEcu, shiftDetector, sample}` (all optional; defaults in
+`resolveDashboard()` in `core/profiles.js`):
+- `tiles`: the drive tiles in order. A name from `STD_TILES` (`coolant`, `boost`, `volts`, `load`, `rail`, `intake`) or a
+  full tile `{id, key, label, unit, pid?, every?:[normal,fast], baro?, value(ctx), text?, frac?, level?, warn?, csv?}`
+  (see the comment above `STD_TILES`). Core polls each tile's standard 01 PID, draws it and adds its banner warning.
+- Trip CSV columns are always `t,speed,gear,rpm`, then one per tile (`key`) in tile order, then `csvExtra` (values
+  taken from `sample()`). **Never change the CR-V's tiles or columns**: the test against
+  `tests/fixtures/crv-drive-v0.13.json` fails on any change, and uploaded CSVs are analysed against that format.
+- `limits` overrides `DASH_LIMITS` (coolant warn 102 / bad 108 °C, charging low < 12.8 V with engine running, over 15.0 V).
+  `rpmMax` (default 5000) scales the rpm arc; `rpmBands` (default `[2500, 4000]`) colour it green and red.
+- `sample: async () => ({speed, gear:{gear,label}, volts, …})` supplies manufacturer readings each update; missing speed
+  and voltage fall back to 010D and ATRV. `shiftDetector` (CR-V) enables shift focus mode and the shifts CSV.
+
+With "Auto-detect" the page starts on the generic profile and switches once the VIN is read.
 
 ### Adding a vehicle
 

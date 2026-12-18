@@ -15,7 +15,8 @@ registerProfile({
 </optgroup>`,
   discoveryNote: 'No ranges swept on this car yet. Start with the identification range (F180–F19F). Some makes (BMW/MINI, VW group) only answer when each module is addressed directly, which this broadcast sweep does not do yet.',
   cardsHtml: '', overlaysHtml: '', buttons: [],
-  dashboard: { atf: false, baroEcu: null, shiftDetector: null, sample: null },
+  // Standard PIDs only. Trip CSV: t,speed,gear,rpm,coolant,volts,load,intake
+  dashboard: { tiles: ['coolant','volts','load','intake'], baroEcu: null, shiftDetector: null, sample: null },
   init(){}, stop(){}
 });
 })();

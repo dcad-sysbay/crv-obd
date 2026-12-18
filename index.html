@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#101923">
-<title>OBD Workshop v0.13</title>
+<title>OBD Workshop v0.14</title>
 <style>
 :root{color-scheme:dark;--bg:#101923;--panel:#192532;--panel2:#202f3d;--line:#344655;--text:#edf4f7;--muted:#a9bac5;--green:#63d7a4;--amber:#f2bd61;--red:#ff7f79;--blue:#85bdff}
 *{box-sizing:border-box}
@@ -81,7 +81,7 @@ label.small{display:flex;gap:9px;align-items:flex-start;margin:10px 0}
 </style>
 </head>
 <body><main class="wrap">
-<header class="top"><div><div class="eyebrow">Personal diagnostic prototype · v0.13</div><h1 class="title">OBD Workshop</h1><div class="subtitle">Read-only diagnostics for my cars. Standard OBD data works on any car; each vehicle profile adds that car's own decoded data and tools. Current car: <b id="carName">—</b></div></div><div class="badge">Android · Chrome · BLE</div></header>
+<header class="top"><div><div class="eyebrow">Personal diagnostic prototype · v0.14</div><h1 class="title">OBD Workshop</h1><div class="subtitle">Read-only diagnostics for my cars. Standard OBD data works on any car; each vehicle profile adds that car's own decoded data and tools. Current car: <b id="carName">—</b></div></div><div class="badge">Android · Chrome · BLE</div></header>
 
 <div class="notice"><strong>Scope:</strong> Read-only. Standard OBD-II services (01, 02, 03, 06, 07, 09, 0A) plus manufacturer read requests (21, 22) only. Nothing is written, no diagnostic sessions are opened, no tests are run and code clearing is deliberately not included.</div>
 
@@ -112,10 +112,10 @@ label.small{display:flex;gap:9px;align-items:flex-start;margin:10px 0}
 
 <section class="card"><h2>Capability survey</h2>
 <p class="small">Read-only survey of the adapter and each ECU: supported live-data PIDs with decoded current values, freeze frame, on-board monitor tests (06), vehicle information (09) and all three code states.</p>
-<label class="small"><input id="surveyGearbox" type="checkbox" checked style="margin-top:4px"><span>Include the other modules that answer (gearbox etc.), not just the engine.</span></label>
+<label class="small"><input id="surveyGearbox" type="checkbox" checked style="margin-top:4px"><span>Include the other modules that answer, not just the engine.</span></label>
 <label class="small"><input id="includeIdentity" type="checkbox" checked style="margin-top:4px"><span>Include VIN, calibration IDs and CVNs. The downloaded log will identify your vehicle if this is ticked.</span></label>
 <div class="row"><button id="survey" class="btn" disabled>Run read-only survey</button><button id="download" class="btn hidden">Download survey log</button></div>
-<div id="surveyStatus" class="small" style="margin-top:10px">Connect first. With the gearbox included the survey takes one to three minutes.</div>
+<div id="surveyStatus" class="small" style="margin-top:10px">Connect first. With the other modules included the survey takes one to three minutes.</div>
 <div id="surveySummary" class="code-list" style="margin-top:10px"></div></section>
 
 <section class="card"><h2>Manufacturer data discovery</h2>
@@ -162,14 +162,7 @@ label.small{display:flex;gap:9px;align-items:flex-start;margin:10px 0}
    <div class="c"><div id="dSpd" class="spd">—</div><div class="u">km/h</div>
     <div class="gear"><b id="dGear">—</b><span id="dRpm" class="rpm">— rpm</span></div></div>
   </div>
-  <div class="dtiles">
-   <div id="tCool" class="dt"><div class="l">Coolant</div><div class="v"><span>—</span><small>°C</small></div><div class="s"><i></i></div></div>
-   <div id="tAtf" class="dt"><div class="l">Gearbox oil</div><div class="v"><span>—</span><small>°C</small></div><div class="s"><i></i></div></div>
-   <div id="tBoost" class="dt"><div class="l">Boost</div><div class="v"><span>—</span><small>bar</small></div><div class="s"><i></i></div></div>
-   <div id="tVolt" class="dt"><div class="l">Battery</div><div class="v"><span>—</span><small>V</small></div><div class="s"><i></i></div></div>
-   <div id="tLoad" class="dt"><div class="l">Engine load</div><div class="v"><span>—</span><small>%</small></div><div class="s"><i></i></div></div>
-   <div id="tRail" class="dt"><div class="l">Fuel rail</div><div class="v"><span>—</span><small>bar</small></div><div class="s"><i></i></div></div>
-  </div>
+  <div id="dTiles" class="dtiles"></div>
  </div>
 </div>
 <div id="profileOverlays"></div>

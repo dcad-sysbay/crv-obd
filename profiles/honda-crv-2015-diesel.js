@@ -52,6 +52,13 @@ function makeShiftDetector(){
   };
 }
 
+/* ---------- Drive dashboard tile ---------- */
+// Gearbox oil temperature from block 3083 (the profile's sample() each update), with Honda's guidance limits.
+const ATF_TILE = {id:'tAtf', key:'atf', label:'Gearbox oil', unit:'°C',
+  value: c => c.a?.atf ?? null, frac: v => (v-20)/100,
+  level: v => v>=115 ? 'bad' : v>=100 ? 'warn' : null,
+  warn: v => v>=115 ? `Gearbox oil ${v} °C — ease off` : null};
+
 /* ---------- Shared reads ---------- */
 async function read3083(){ try { return parseGb3083(positives(await command('223083', 2500),'22','3083')['1E']); } catch(e){ return null; } }
 
@@ -243,8 +250,11 @@ registerProfile({
   discoveryNote: '<b>Status:</b> all likely ranges are now swept. Over broadcast read requests this car exposes engine block 300D and gearbox blocks 3080–309F only.',
   cardsHtml, overlaysHtml,
   buttons: ['gbLive','coldCheck','svcStart'],
+  // Drive dashboard: tiles and trip CSV columns as recorded since v0.11 (tests/fixtures/crv-drive-v0.13.json).
+  // Trip CSV: t,speed,gear,rpm,coolant,atf,boost_bar,volts,load,rail_bar,turbine,output
   dashboard: {
-    atf: true,
+    tiles: ['coolant', ATF_TILE, 'boost', 'volts', 'load', 'rail'],
+    csvExtra: ['turbine','output'],
     baroEcu: '1E',
     shiftDetector: makeShiftDetector,
     sample: async () => { const a = await read3083(); return a ? {speed:a.speed, gear:gearOf(a), atf:a.atf, volts:a.volts, turbine:a.turbine, output:a.output} : null; }
