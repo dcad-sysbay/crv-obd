@@ -2,7 +2,7 @@
    discovery, read-only console, drive dashboard, profile selection, replay and session saving.
    Vehicle-specific features come from the active profile (profiles/*.js). */
 'use strict';
-const VERSION = '0.14';
+const VERSION = '0.15';
 let reading=false, loopTimer=null, busy=false, lastRpm=0, surveyReport=null;
 
 const setStatus = (s,on=false) => { $('status').textContent=s; $('dot').classList.toggle('live',on); };
@@ -366,11 +366,21 @@ async function atrv(){ try { const m = clean(await command('ATRV', 2500)).match(
 async function driveStart(){
   if (busy) return;
   const D = resolveDashboard(activeProfile), tiles = D.tiles;
-  const early = tiles.filter(t => t.pid && t.every[0] === 1), later = tiles.filter(t => t.pid && t.every[0] !== 1);
-  const wantBaro = tiles.some(t => t.baro);
   stopLive(); busy=true; driving=true; setButtons(); trip=[]; tripColumns = D.csvColumns;
   $('dTitle').textContent = `${activeProfile?.short || 'Car'} · drive`;
   $('dTiles').innerHTML = tilesHtml(tiles);
+  // With hideUnsupported, tiles whose PID the engine does not list as supported are hidden and not polled
+  // (their trip CSV column stays, empty, so the file format never depends on the car).
+  let shown = tiles;
+  if (D.hideUnsupported){
+    const bitmaps = {};
+    for (const base of ['00','20','40'].filter(b => tiles.some(t => t.pid && parseInt(t.pid,16) > parseInt(b,16) && parseInt(t.pid,16) <= parseInt(b,16)+32)))
+      bitmaps[base] = await pid1(base);
+    if (Object.values(bitmaps).some(Boolean)) shown = visibleTiles(tiles, supportedPids(bitmaps));
+    for (const t of tiles) $(t.id).classList.toggle('hidden', !shown.includes(t));
+  }
+  const early = shown.filter(t => t.pid && t.every[0] === 1), later = shown.filter(t => t.pid && t.every[0] !== 1);
+  const wantBaro = shown.some(t => t.baro);
   $('dFast').classList.toggle('hidden', !D.shiftDetector);
   $('drive').classList.remove('hidden'); keepAwake(true);
   try { await document.documentElement.requestFullscreen?.(); await screen.orientation?.lock?.('landscape'); } catch(e){}
@@ -395,8 +405,9 @@ async function driveStart(){
       if (n % (fast ? 120 : 15) === 0){ const s = await pid1('01'); if (s) mil = !!(s[0] & 128);
         if (wantBaro && baro == null){ const b = await pid1('33', D.baroEcu || engineEcu()); if (b) baro = b[0]; } }
       if (r) rpmLast = Math.round((r[0]*256+r[1])/4);
-      const rpm = rpmLast, g = a?.gear || null;
+      const rpm = rpmLast;
       const ctx = {pid, a, rpm, speed:spdLast, volts:voltLast, baro, limits:D.limits};
+      const g = a?.gear || (D.gear ? D.gear(ctx) : null);
       const states = tiles.map(t => tileState(t, ctx));
       vals = Object.fromEntries(tiles.map((t,k) => [t.key, states[k].v]));
       $('dSpd').textContent = spdLast ?? '—';
