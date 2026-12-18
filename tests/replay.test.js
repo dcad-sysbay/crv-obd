@@ -24,7 +24,7 @@ for (const f of ['core/parsers.js', 'core/safety.js', 'core/replay.js', 'core/pr
   ...fs.readdirSync(path.join(root, 'profiles')).sort().map(f => 'profiles/' + f)])
   vm.runInContext(src(f), pure, { filename: f });
 const P = vm.runInContext(`({ demux, frames, positives, vinOf, makeReplayResponder, DROP_FROM_SESSION, isAllowedRequest,
-  INIT_AT, honda: profileById('honda-crv-2015-diesel').parsers })`, pure);
+  INIT_AT, encodeFramesFor: encodeFrames, honda: profileById('honda-crv-2015-diesel').parsers })`, pure);
 
 t('responder cycles replies in order and reports each missing request once', () => {
   const seen = [];
@@ -326,6 +326,55 @@ t('auto-detect starts on the generic profile until a VIN is read', async () => {
   await s.run(`connectReplay(__rep, 'crv')`);
   assert.strictEqual(s.run('activeProfile.id'), 'honda-crv-2015-diesel');
   assert.match(s.ctx.document.getElementById('dTiles').innerHTML, /id="tAtf"/);
+});
+
+/* ---------- MINI F55 profile ---------- */
+t('headless: MINI profile on the CR-V replay hides tiles the engine does not support, never learns from a replay', async () => {
+  const r = await recordDrive({ profile: 'mini-f55-2021-b38-petrol', rows: 30, tiles: ['tCool', 'tIat', 'tVolt', 'tLoad', 'tThr'] });
+  const $ = id => r.s.ctx.document.getElementById(id);
+  assert.strictEqual(r.title, 'MINI · drive');
+  const html = $('dTiles').innerHTML;
+  assert.deepStrictEqual([...html.matchAll(/id="(\w+)"/g)].map(m => m[1]), ['tCool', 'tIat', 'tVolt', 'tLoad', 'tStft', 'tLtft', 'tThr', 'tCat']);
+  for (const id of ['tStft', 'tLtft', 'tCat']) assert.ok($(id).classList.contains('hidden'), `${id} hidden (diesel engine has no such PID)`);
+  for (const id of ['tCool', 'tIat', 'tVolt', 'tLoad', 'tThr']) assert.ok(!$(id).classList.contains('hidden'), `${id} shown`);
+  assert.ok(r.writes.includes('0100') && r.writes.includes('0120') && !r.writes.includes('0140'), 'reads only the support bitmaps it needs');
+  for (const w of ['0106', '0107', '013C', '223083', '010B', '0123']) assert.ok(!r.writes.includes(w), `does not poll ${w}`);
+  assert.ok(r.writes.includes('0111') && r.writes.includes('010D') && r.writes.includes('ATRV'));
+  for (const w of r.writes) assert.ok(P.isAllowedRequest(w), `sent ${w}`);
+  assert.strictEqual(r.files.length, 1, 'no shifts CSV');
+  const [head, ...rows] = r.files[0].text.split('\n');
+  assert.strictEqual(head, 't,speed,gear,rpm,coolant,intake,volts,load,stft,ltft,throttle,cat_temp');
+  assert.match(r.files[0].name, /^mini-trip-/);
+  assert.strictEqual(rows.length, 30);
+  for (const x of rows) assert.match(x, /^[^,]+,\d+,,\d+,\d+,\d+,[\d.]+,\d+,,,\d+,$/, x);
+  assert.ok(r.snaps.every(x => x.split(' | ')[1] === '—'), 'no gear shown: the gear table starts empty');
+  assert.strictEqual(r.s.run(`localStorage.getItem('mini-f55-gear-hist')`), null, 'nothing learned from a replay');
+  assert.deepStrictEqual(r.missing, []);
+});
+
+// A tiny synthetic MINI session (11-bit CAN, engine at 7E8, masked VIN): enough to check the car is recognised.
+function miniReplay(){
+  const fr = hex => P.encodeFramesFor('7E8', hex).join('\r');
+  const vin = Buffer.from('WMW32D' + '0'.repeat(11)).toString('hex').toUpperCase();
+  return { format: 'obd-replay/1', note: 'synthetic MINI test session', responses: {
+    '0100': [fr('4100BE3FA813')], '0902': [fr('490201' + vin)], '0101': [fr('410100076500')],
+    '03': [fr('4300')], '07': [fr('4700')], '0A': [fr('4A00')], 'ATDP': ['ISO 15765-4 (CAN 11/500)'] } };
+}
+t('headless: a MINI on 11-bit CAN (7E8) is recognised from its masked VIN and reads codes and petrol readiness', async () => {
+  const s = appSandbox();
+  s.ctx.__rep = miniReplay();
+  await s.run(`connectReplay(__rep, 'mini-test')`);
+  assert.strictEqual(s.run('JSON.stringify(respondingEcus)'), '["7E8"]');
+  assert.strictEqual(s.run('engineEcu()'), '7E8');
+  assert.strictEqual(s.run('activeProfile.id'), 'mini-f55-2021-b38-petrol');
+  assert.match(s.els.addrMode.textContent, /Engine \(DME\)/, 'ECU named by the MINI profile');
+  await s.run('scanCodes()');
+  assert.match(s.els.codes.innerHTML, /Stored: none/);
+  await s.run('readReadiness()');
+  const rd = s.els.readiness.innerHTML;
+  assert.match(rd, /spark ignition/);
+  for (const m of ['Catalyst', 'Evaporative system', 'O2 sensor', 'O2 sensor heater']) assert.match(rd, new RegExp(m));
+  assert.match(s.els.miniGearStatus.innerHTML, /Learning: 0 of 6 gears/);
 });
 
 (async () => {
